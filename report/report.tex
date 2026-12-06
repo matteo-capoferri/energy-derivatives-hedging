@@ -1,590 +1,289 @@
 \documentclass[11pt,a4paper]{article}
-
-%------------------------------------------------------------------------------
-% PACKAGES AND DOCUMENT SETTINGS
-%------------------------------------------------------------------------------
-\usepackage[english]{babel}
 \usepackage[T1]{fontenc}
-\usepackage{lmodern}
-\usepackage{amsmath,booktabs,graphicx,xcolor,titlesec,caption}
-\usepackage[a4paper,margin=23mm]{geometry}
-\usepackage{hyperref}
-
-\definecolor{navy}{HTML}{183350}
-\definecolor{teal}{HTML}{0C746D}
-\definecolor{inkgray}{HTML}{556579}
-\titleformat{\section}{\normalfont\Large\bfseries\color{navy}}{\thesection}{.75em}{}
-\titleformat{\subsection}{\normalfont\large\bfseries\color{navy}}{\thesubsection}{.75em}{}
-\captionsetup{font=small,labelfont={bf,color=navy}}
-\hypersetup{
-  colorlinks, linkcolor=teal, citecolor=teal, urlcolor=teal,
-  pdftitle={Pricing and Hedging an Asian Brent Collar},
-  pdfsubject={Market calibration, pricing, execution and option marks}
-}
-\setlength{\parindent}{0pt}
-\setlength{\parskip}{6pt}
-\setlength{\tabcolsep}{6pt}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern,amsmath,amssymb,graphicx,booktabs,tabularx,array,caption,xcolor,geometry,microtype,titlesec,hyperref}
+\geometry{left=23mm,right=23mm,top=20mm,bottom=22mm}
+\definecolor{navy}{HTML}{18334F}
+\definecolor{teal}{HTML}{167A75}
+\definecolor{muted}{HTML}{626F7F}
+\hypersetup{colorlinks=true,linkcolor=teal,urlcolor=teal,citecolor=teal,pdftitle={Pricing and Hedging an Asian Brent Collar}}
+\titleformat{\section}{\Large\bfseries\color{navy}}{\thesection}{.75em}{}
+\titleformat{\subsection}{\large\bfseries\color{navy}}{\thesubsection}{.65em}{}
+\titlespacing*{\section}{0pt}{2ex}{1.2ex}
+\titlespacing*{\subsection}{0pt}{1.5ex}{.7ex}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
 \setcounter{tocdepth}{1}
-\clubpenalty=10000
-\widowpenalty=10000
-\displaywidowpenalty=10000
-\graphicspath{{figures/}}
-\input{facts.tex}
-
-\newcommand{\visual}[3][.98]{%
-  \begin{figure}[htbp]
-    \centering
-    \includegraphics[width=#1\linewidth]{#2.pdf}
-    \caption{#3}
-    \label{fig:#2}
-  \end{figure}}
-\renewcommand{\arraystretch}{1.2}
-
+\captionsetup{font=small,labelfont={bf,color=navy},labelsep=colon,justification=raggedright,singlelinecheck=false,skip=5pt,hypcap=false}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\plot}[3][.94]{\begin{center}\includegraphics[width=#1\linewidth]{figures/#2.pdf}\captionof{figure}{#3}\end{center}}
+\newcommand{\usd}{\mathrm{USD}}
+\input{replay_facts.tex}
+\raggedbottom
 \begin{document}
-
-%------------------------------------------------------------------------------
-% TITLE AND CONTENTS
-%------------------------------------------------------------------------------
-\noindent\includegraphics[width=.44\linewidth,trim=35 39 40 33,clip]{logo_polimi_ing_indinf-eps-converted-to.pdf}\par
-\vspace{7mm}
-{\small\scshape\color{teal} HedgingLab \enspace\textperiodcentered\enspace Computational Finance}\par
+\includegraphics[width=.46\linewidth]{figures/polimi_logo.pdf}\par
+\vspace{9mm}
+{\color{teal}\scshape HedgingLab \quad\textperiodcentered\quad Computational Finance}\par
+\vspace{2mm}
+{\LARGE\bfseries\color{navy} Pricing and Hedging an Asian Brent Collar\par}
 \vspace{3mm}
-{\bfseries\color{navy}\LARGE Pricing and Hedging an Asian Brent Collar\par}
-\vspace{3mm}
-{\color{inkgray} In-sample report \hfill 6 January 2020--26 February 2021}\par
-\vspace{3mm}
-{\color{teal}\hrule height .8pt}
-% Add the abstract once the report text has been agreed.
+{\color{muted} In-sample report\hfill 6 January 2020--26 February 2021\par}
+{\color{teal}\rule{\linewidth}{.65pt}}
+\vspace{2mm}
+\textbf{Overview.} We price a zero-cost Asian collar on two Brent futures and construct a daily hedge using listed options and futures. Moment matching under correlated GBMs provides an efficient pricer. Our reference strategy hedges put and call vegas separately, offsets the residual second-future delta and sets the voluntary front-future position to zero. Over 297 sessions, it achieves a mean squared daily P\&L of 424.124 million USD$^2$. A liquidity-aware variant reaches 422.747 million USD$^2$ at higher execution cost, with its score advantage attributable to the opening session. We compare the hedge designs and assess the effect of missing option settlements.
+\vspace{2mm}
 \tableofcontents
 \clearpage
-
-%------------------------------------------------------------------------------
-% CONTRACT AND MARKET DATA
-%------------------------------------------------------------------------------
 \section{The Asian Brent Collar}
-\label{sec:contract}
+The instrument specified in the term sheet is an Asian collar on ICE Brent Crude Oil futures, issued on 6 January 2020, with notional $B=1{,}000{,}000$ barrels and averaging over February 2021. The client buys a call and sells a put on the same reference average. We take the market maker's opposite position \cite{assignment,note}.
 
-The instrument specified in the term sheet is a zero-cost Asian collar on
-ICE Brent Crude Oil futures. It is issued on 6 January 2020, has a notional
-of one million barrels, and averages prices over February 2021. The client
-buys a call and sells a put on the same reference value $A$. The market
-maker holds the opposite position \cite{assignment}.
-
-Let $t_1<\cdots<t_{20}$ be the February fixing dates and let $F_1(t)$ and
-$F_2(t)$ be the settlement prices of the April 2021 (\texttt{COJ21}) and
-May 2021 (\texttt{COK21}) futures on date $t$. The first \FrontFixings{}
-fixings, through Thursday, 25 February, use the April future. The final
-fixing, on Friday, 26 February, uses the May future. Each fixing carries
-the same weight in the reference average \cite{hedging-note}.
+Let $t_1<\cdots<t_{20}$ denote the fixing dates and let $F_1(t)$ and $F_2(t)$ denote the settlements of the April 2021 (COJ21) and May 2021 (COK21) futures. Following the fixing convention clarified in class, the April future is used for the first 19 dates, through 25 February, and the May future is used on 26 February. All fixings have equal weight:
 \begin{equation}
-  A=\frac{1}{20}\left(\sum_{i=1}^{19} F_1(t_i)+F_2(t_{20})\right)
-   =\frac{19}{20}A_1+\frac{1}{20}A_2,
-  \label{eq:reference-average}
+ A=\frac{1}{20}\left(\sum_{i=1}^{19} F_1(t_i)+F_2(t_{20})\right).
 \end{equation}
-where $A_1$ is the average of the April fixings and $A_2$ is the May
-settlement on the final fixing date. Both options therefore depend on an
-average across dates and on a basket of two futures contracts.
-
-The call strike is fixed at $K_c=\ReportKcall$ USD per barrel. To make
-the initial premium zero, we choose $K_p$ so that the put and call have
-the same value. We price the same fixing schedule in two ways. Moment
-matching uses a single lognormal distribution with the same mean and
-variance as $A$. Correlated Monte Carlo builds $A$ from simulated futures paths.
-The payoff diagram uses the moment-matching strike $K_p=\ReportKput$
-USD per barrel with flat smile tails. Section~\ref{sec:pricing} reports
-the results for both methods.
-
-The market maker's payoff at the end of the averaging period is
+The reference value is therefore both a time average and a basket of two futures. The call strike is fixed at $K_c=78$ USD/bbl. We solve for the put strike $K_p$ so that the initial values of both legs coincide. The market maker receives the long put payoff and pays the short call payoff; per barrel,
 \begin{equation}
-  \Pi_{\mathrm{MM}}(A)=(K_p-A)^+-(A-K_c)^+
-  \qquad \text{in USD per barrel},
-  \label{eq:payoff}
+ \Pi(A)=(K_p-A)^+-(A-K_c)^+,
+ \qquad x^+=\max(x,0).
 \end{equation}
-where $x^+=\max(x,0)$. Below $K_p$, the long put pays the market maker.
-Between the strikes, both options expire with zero payoff. Above $K_c$,
-the market maker pays the excess of $A$ over the call strike. The total
-cash flow is the payoff in Figure~\ref{fig:01_contract} multiplied by
-the notional.
-
-\visual[.86]{01_contract}{Market maker's payoff per barrel as a function of the February average $A$. The plot uses the moment-matching put strike, shown rounded to two decimals.}
-
-\newpage
+The total cash flow at maturity is $B\Pi(A)$. The collar has zero payoff between the two strikes, but its value and sensitivities before maturity need not be zero. Figure~1 uses the moment-matching strike $K_p=44.3276$ USD/bbl, with flat smile tails.
+\plot[.89]{01_contract}{Market maker's payoff per barrel as a function of the February average. The strike is rounded to two decimals.}
+The hedging instruments are the available listed options and futures; one contract represents 1,000 barrels. The objective is to minimise the mean squared daily P\&L of the combined OTC position and hedge, accounting for execution and funding, rather than to maximise the cumulative trading profit.
+\clearpage
 \section{Market Data and Daily Calibration}
-\label{sec:calibration}
+\subsection{Data and quote filters}
+The workbook provides the front-future series, the Parquet file provides option observations and the second-future series, and the SOFR file provides overnight rates. The assignment's training backtest ends on 28 February 2021; the last trading session is 26 February. The ICE calendar gives 297 sessions starting on 6 January 2020. Calibration is repeated at each scored session; the later part of the supplied training tape does not extend the contractual score window. A missing option quote does not remove a session from the backtest.
 
-\subsection{Trading calendar and quote filters}
-
-The assignment's backtest window ends on 28 February 2021 \cite{assignment}.
-The last ICE Brent session in that window is 26 February, giving
-\ReportSessions{} trading sessions from inception.
-The workbook supplies the front-future series. The Parquet file supplies the
-option quotes and the second-future series. The CSV supplies SOFR. We build
-the calendar from ICE Brent sessions \cite{ice}. Each trading session remains
-in the calendar even when a particular option has a missing quote.
-
-We retain raw quotes for settlement marks and execution checks. The trading
-filter requires positive time to expiry, a valid bid and ask, a midpoint of
-at least USD 0.05 per barrel, and a spread of at most 50\% of the midpoint.
-Calibration also requires the settlement to lie between intrinsic value and
-the Black-76 upper bound. Figure~\ref{fig:02_data_smile} shows how the filters
-change the number of usable quotes on the issue date.
-
+We distinguish three uses of market data. The \emph{trading universe} requires positive time to expiry, valid bid and ask, midpoint at least 0.05 USD/bbl and a bid--ask spread no greater than 50\% of midpoint. The \emph{calibration universe} further requires a valid settlement within the Black-76 bounds. The \emph{marking universe} retains raw observed settlements and quote sides, so a held option can still be valued when it fails an entry filter. This distinction is especially relevant for illiquid options near maturity.
 \subsection{Black-76 implied volatility}
+Listed Brent options have American exercise and futures-style margining. Following the assignment, we invert Black-76 with $r=0$ \cite{assignment,black,ice}. For a future $F$, strike $K$, expiry year fraction $\tau$ and volatility $\sigma$, define
+\begin{equation}
+ d_1=\frac{\log(F/K)}{\sigma\sqrt{\tau}}+\frac{\sigma\sqrt{\tau}}{2},\quad
+ d_2=d_1-\sigma\sqrt{\tau},\qquad C=F\Phi(d_1)-K\Phi(d_2),
+\end{equation}
+where $\Phi$ is the standard normal cdf. The put follows from $C-P=F-K$. Under the idealised undiscounted futures martingale model, the convex payoff and Jensen's inequality imply that waiting has at least the immediate exercise value. We therefore do not include an early-exercise premium in implied volatility extraction. Actual exercise and assignment are still handled by the ledger. The OTC payoff, in contrast, is discounted using SOFR.
 
-The listed options are American and use futures-style margining. We infer
-implied volatility (IV) by inverting Black-76 \cite{black} with $r=0$, following
-the settlement convention in the assignment. In the undiscounted model,
-the future is a martingale and the vanilla payoff is convex. Jensen's
-inequality makes the expected continuation value at least as large as the
-immediate payoff, which supports the European pricing approximation under
-these assumptions. In the backtest, the ledger handles exercise and
-assignment events separately. The OTC collar pays at the end of the fixing
-period and is discounted using SOFR.
-
-For each future and session, the calibrated nodes map moneyness $K/F$ to
-implied volatility. We join them with PCHIP, a shape-preserving cubic
-interpolator \cite{scipy-pchip}. If the current smile is missing, we use the
-latest available smile at the same moneyness.
-
-\visual[.90]{02_data_smile}{Left panel shows the number of quotes at each filtering stage on 6 January 2020. Right panel shows the observed implied volatility nodes and the PCHIP curves between them.}
-
+We calibrate separate smiles for the two futures from the implied volatilities. PCHIP interpolates between observed nodes, which can be expressed in moneyness $K/F$ \cite{pchip}. If a current collar smile is missing, the last available earlier smile is reused at the same moneyness. This interpolation is shape-preserving for the quoted IVs but does not itself enforce option-price convexity in strike.
+\plot[.96]{02_data_smile}{Opening quote counts (left) and separate implied-volatility smiles (right). The curves interpolate the observed nodes.}
+\clearpage
 \subsection{Smile tails and their effect on the hedge}
-\label{subsec:tails}
+The equivalent strike of an Asian option may move outside the observed strike range as fixings accumulate. Our reference rule uses the closest observed implied volatility beyond each endpoint. The flat tail limits extrapolated slopes, although it can miss a genuine market skew and introduce a kink at the boundary.
 
-The flat rule uses the closest observed volatility at strikes outside the
-data range. This is a conservative modelling choice about the \emph{slope} of
-the smile. While a strike stays outside the range, a move in moneyness alone
-leaves its assigned volatility unchanged. The endpoint volatility can still
-change when we recalibrate. A flat tail can miss a genuine market skew and
-create a kink at the boundary, which matters for finite-difference Greeks.
-It provides no general guarantee about the level of option prices or the
-accuracy of the hedge.
-
-PCHIP preserves shape between the observed nodes. Outside them, extending
-the endpoint cubic projects a slope and curvature estimated from local
-quotes \cite{scipy-pchip}. Those estimates may be sensitive to the last few
-observations. In our cubic test we extend by at most one adjacent strike gap
-and hold the value constant beyond that distance. A non-positive or
-non-finite extrapolated value falls back to the observed endpoint.
-
-We remove each edge node in turn from every daily smile with at least three
-nodes. The remaining nodes are used to estimate the omitted IV. Across
-\SmileAuditNodes{} held-out nodes, the IV RMSE is \FlatWingRMSE{} percentage
-points with flat tails and \CubicWingRMSE{} with cubic tails. This measures
-accuracy close to observed boundaries. The liquidity-aware run queries
-outside the observed range \SmileOutsideLookups{} times in \SmileLookups{}
-daily smile lookups. Estimating the error farther out would require
-observations at comparable distances. Section~\ref{sec:results} compares the
-hedging results from both rules.
-
-\visual[.93]{08_smile_tails}{Left panel shows an example of a withheld edge node and its two estimates. Right panel shows the paired mean absolute and root mean squared errors, in IV percentage points.}
-
-%------------------------------------------------------------------------------
-% PRICING AND RISK MEASURES
-%------------------------------------------------------------------------------
-\section{Collar Pricing and Sensitivities}
-\label{sec:pricing}
-
+We also test bounded cubic extrapolation. The endpoint PCHIP polynomial is extended by at most one adjacent strike gap, and the volatility is held constant beyond that distance. A non-positive or non-finite value falls back to the observed endpoint. To compare the two rules, each edge node is withheld in turn from every daily smile with at least three nodes. Across 1,178 withheld nodes, cubic tails reduce the IV RMSE from 8.016 to 4.795 volatility percentage points. This test measures accuracy near observed boundaries, not at arbitrary distances outside the quoted range.
+\plot[.96]{08_smile_tails}{An example of edge-node extrapolation and the paired errors on 1,178 withheld nodes. Both MAE and RMSE are measured in volatility percentage points.}
+The liquidity-aware replay queries outside the observed range 587 times in 1,173 daily smile lookups. Despite the better held-out edge-node accuracy, bounded cubic tails do not improve the hedge score (Section~\ref{sec:results}). We retain flat tails as the reference and regard the alternative as a model sensitivity. The smile used to price the OTC collar and the peer-based procedure used to mark missing listed-option settlements are distinct.
 \subsection{Joint futures dynamics}
-
-We start with correlated driftless geometric Brownian motions for the two
-futures. The calibrated smiles supply the volatilities, and a single
-correlation controls how the two futures move together. At each session,
-we estimate Pearson correlation from the latest 60 paired log returns,
-using settlements available up to that date. We use $\rho=0.8$ when there
-are fewer than 20 valid pairs or the estimate is undefined. The rolling
-window lets the estimate respond to changes in co-movement. This model
-lets us calculate the moments of the fixing average directly and simulate
-the fixing prices under the same assumptions.
-
-\subsection{Observed fixings and equivalent moneyness}
-
-Let $N$ be the total number of fixings, $m$ the number remaining, and
-$S_{\rm obs}$ the sum of the realized fixings. A strike $K$ on the full
-average becomes the following strike on the remaining average.
+Within each valuation, the two futures follow driftless, correlated GBMs under the pricing model:
 \begin{equation}
-  K_{\rm rem}=\frac{N K-S_{\rm obs}}{m}.
-  \label{eq:effective-strike}
+ dF_j(u)=\sigma_j F_j(u)\,dW_j(u),\quad j=1,2,\qquad d\langle W_1,W_2\rangle_u=\rho\,du.
 \end{equation}
-The remaining forward average $F_{\rm rem}$ weights each future by the
-number of fixings it supplies. We read both smiles at the common moneyness
-$K_{\rm rem}/F_{\rm rem}$. As $m$ falls, the equivalent strike in
-\eqref{eq:effective-strike} can move far outside the original quote range.
-The put and call can therefore use different volatilities. Within the
-valuation of each leg, these inputs stay constant. We multiply the
-remaining option value by $m/N$ and discount it using SOFR. Once all
-fixings are known, we evaluate the payoff directly.
-
+We re-estimate Pearson correlation daily using up to 60 paired historical log returns, including only observations available by the valuation date. When fewer than 20 valid pairs exist, or the estimate is undefined, we use $\rho=0.8$. The window balances responsiveness and estimation stability; historical correlation is a practical proxy for the dependence parameter in the pricing model, not an observed basket-implied correlation.
+\clearpage
+\section{Collar Pricing and Sensitivities}
+\subsection{Observed fixings and equivalent strike}
+At time $t$, let $N$ be the total number of fixings, $m$ the number remaining, $S_{\mathrm{obs}}$ the sum of realised fixings and $R$ the arithmetic mean of the remaining fixings. For $m>0$,
+\begin{equation}
+ A=\frac{S_{\mathrm{obs}}+mR}{N},\quad K^*=\frac{NK-S_{\mathrm{obs}}}{m},\quad
+ (A-K)^+=\frac{m}{N}(R-K^*)^+.
+\end{equation}
+The analogous identity holds for the put. Let $F_i$ be today's price of the future assigned to residual fixing $i$, and $u_i$ the time to that fixing. The remaining forward average is $M=m^{-1}\sum_i F_i$. We use $K^*/M$ to query both futures smiles. Each leg can therefore use a different pair of volatilities, held fixed within its valuation. This is a practical smile-based pricing approximation, not a single joint distribution calibrated to all strikes simultaneously.
 \subsection{Moment matching}
+Given the selected volatilities, driftless GBMs give $\mathbb E_t[F_i(t+u_i)]=F_i$. Two fixings share Brownian risk up to the earlier fixing time, hence
+\begin{equation}
+ \operatorname{Cov}_t(F_i(t+u_i),F_j(t+u_j))
+ =F_iF_j\left[\exp\{\rho_{ij}\sigma_i\sigma_j\min(u_i,u_j)\}-1\right],
+\end{equation}
+where $\rho_{ij}=1$ for fixings on the same future and $\rho$ otherwise. Consequently the conditional mean and variance of $R$ are
+\begin{equation}
+ M=\frac1m\sum_iF_i,\qquad
+ V=\frac1{m^2}\sum_{i,j}F_iF_j\left[e^{\rho_{ij}\sigma_i\sigma_j\min(u_i,u_j)}-1\right].
+\end{equation}
+These moments are exact under the chosen GBM assumptions. Since the arithmetic average is not generally lognormal, we approximate it by a lognormal variable with mean $M$ and total log variance $s^2=\log(1+V/M^2)$. This matches the first two moments of the basket directly, including its cross-future covariance \cite{note}.
 
-Let $F_i$ be today's price of the future assigned to fixing $i$, $\sigma_i$
-its selected volatility, and $u_i$ the time to the fixing in years. A pair
-of fixings shares Brownian risk up to the earlier one. Given today's
-market inputs, the conditional mean $M$ and variance $V$ of the remaining
-arithmetic average are exact under the GBM model.
+For $K^*>0$ and $s>0$, set $z_1=\log(M/K^*)/s+s/2$ and $z_2=z_1-s$. With the SOFR discount factor $D(t,T)$, the per-barrel prices are
 \begin{align}
-  M &= \frac{1}{m}\sum_i F_i,\\
-  V &= \frac{1}{m^2}\sum_{i,j} F_iF_j
-       \left[\exp\!\left(\rho_{ij}\sigma_i\sigma_j\min(u_i,u_j)\right)-1\right],\\
-  s^2 &= \log\!\left(1+\frac{V}{M^2}\right).
-  \label{eq:lognormal-variance}
+ C_t(K)&=D(t,T)\frac{m}{N}\big[M\Phi(z_1)-K^*\Phi(z_2)\big],\\
+ P_t(K)&=D(t,T)\frac{m}{N}\big[K^*\Phi(-z_2)-M\Phi(-z_1)\big].
 \end{align}
-The correlation $\rho_{ij}$ is one for two fixings on the same future and
-$\rho$ otherwise. The approximation enters when we replace the distribution
-of the arithmetic average with a lognormal distribution. With mean $M$ and
-log variance $s^2$, this proxy has level variance $M^2(\exp(s^2)-1)=V$.
-Black-76 then gives a closed-form price using forward $M$ and total
-volatility $s$. When there is one fixing left, the remaining average is one
-lognormal future price and this step is exact under the model.
-
-\subsection{Correlated Monte Carlo}
-
-At each time step, we draw independent standard normals $Z$ and $\widetilde Z$.
-The April shock is $Z$, and the May shock is
-$\rho Z+\sqrt{1-\rho^2}\widetilde Z$. This gives the two futures shocks
-correlation $\rho$. For path $b$ and fixing $i$, we sample the level of
-the future assigned to that date.
+With one fixing left the lognormal approximation is exact under the model. Zero residual variance gives discounted intrinsic value; a non-positive equivalent strike gives a zero put and a linear call. Once all fixings are observed, the payoff is known and the residual market sensitivities vanish. The signed market maker value per barrel is $P_t(K_p)-C_t(K_c)$.
+\clearpage
+\subsection{Monte Carlo and zero-cost strike}
+For comparison, correlated Monte Carlo simulates the same model on the fixing grid. At each step the two standardised shocks are $Z$ and $\rho Z+\sqrt{1-\rho^2}\,\widetilde Z$, with independent standard normals. A simulated fixing has the form
 \begin{equation}
-  F_i^{(b)} = F_i \exp\!\left[-\tfrac12\sigma_i^2 u_i
-                                +\sigma_i W_i^{(b)}(u_i)\right],
-  \label{eq:mc-fixing}
+ F_i^{(b)}=F_i\exp\left(-\tfrac12\sigma_i^2u_i+\sigma_i W_i^{(b)}(u_i)\right).
 \end{equation}
-Here $W_i^{(b)}$ is the Brownian path for the future used at fixing $i$.
-At inception each path contributes 19 April fixings and one May fixing.
-We average the prices along the path and apply the option payoff. We
-estimate the price by averaging these payoffs, scaling by $m/N$ and
-discounting using SOFR. The code uses antithetic pairs and reuses the
-same underlying shocks across strike trials and Greek bumps. Both methods
-follow the technical note \cite{hedging-note}.
+We average the simulated residual fixings and then evaluate the option payoff, using antithetic paths and common random numbers across strike trials and Greek bumps. Both methods solve $P_0(K_p)-C_0(78)=0$ with Brent's root-finding method, rereading the smiles at each trial strike.
+\begin{center}\small
+\begin{tabular}{lrrr}\toprule
+Method & $K_p$ & Put PV & Call PV\\\midrule
+Moment matching & 44.3276 & 1.0601 & 1.0601\\
+Monte Carlo & 44.3182 & 1.0427 & 1.0427\\\bottomrule
+\end{tabular}
+\captionof{table}{Inception values in USD/bbl, before position signs. The two methods use the same 19+1 fixing schedule and flat tails, with 10,000 MC paths and seed 42. Each solves for its own strike.}
+\end{center}
+\subsection{Validation and choice of pricer}
+Each method solves for zero inception value at its own strike. To compare accuracy, we fix both strikes at their moment-matching values and use the same market snapshot, fixings and SOFR discount factor. The Monte Carlo reference uses eight independent batches of 32,768 paths in antithetic pairs and reuses the draws across Greek bumps within each batch.
 
-\subsection{Inception prices by method}
-
-At inception, each method prices the call at the fixed strike and uses
-Brent's method to solve for the put strike.
-\begin{equation}
-  P_0(K_p)-C_0(\ReportKcall)=0 .
-  \label{eq:zero-cost-put}
-\end{equation}
-Each trial put strike changes the moneyness, so we read both futures
-smiles again before valuing the put. The two methods use the same market
-inputs, fixing dates and flat smile tails.
-
-\begin{center}
-  \begin{minipage}{\linewidth}
-  \centering
-  \captionsetup{hypcap=false}
-  \begin{tabular}{lrrr}
-    \toprule
-    Method & Put strike $K_p$ & Put PV & Call PV \\
-    \midrule
-    Moment matching & \ReportKput & \IssuePV & \IssuePV \\
-    Correlated Monte Carlo & \MCPut & \MCIssuePV & \MCIssuePV \\
-    \bottomrule
-  \end{tabular}
-  \captionof{table}{Inception values in USD per barrel, before applying position signs. Both methods use $K_c=\ReportKcall$, flat tails and the 19 April and one May fixings. Monte Carlo uses 10,000 paths and seed 42.}
-  \label{tab:inception-prices}
-  \end{minipage}
+\begin{center}\small
+\begin{tabular}{lrr}
+\toprule
+Valuation date & Put price difference & Call price difference\\
+\midrule
+\PricingRows
+\bottomrule
+\end{tabular}
+\captionof{table}{Moment matching minus the Monte Carlo mean, in USD/bbl. The value in parentheses is the half-width of the Monte Carlo 95\% interval estimated across batches.}
 \end{center}
 
-Figure~\ref{fig:03_pricing_risk} shows how the initial collar value changes
-across trial put strikes. Each method finds a zero at its own strike, so
-we use a separate fixed-strike comparison to check price accuracy.
-
-\subsection{Checking the approximation}
-
-An earlier pricing audit froze strikes, smile inputs, rates and observed
-fixings, then compared each leg with a Monte Carlo reference using 100,000
-antithetic pairs and a geometric-average control variate. At inception,
-the absolute price differences were 0.0020 USD per barrel for the put and
-0.0008 for the call. On 21 April 2020, both differences were below 0.0002
-USD per barrel. A synthetic case with a longer horizon, high volatility and
-negative correlation gave a much larger collar value difference of 0.532
-USD per barrel. The audit used the earlier schedule with 18 April-future
-fixings and two May-future fixings. It timed a single valuation from
-prepared inputs. At inception and on 21 April,
-moment matching took 2.2--3.5 ms, while the high-precision simulation took
-393--452 ms \cite[Section 4.1]{pricing-audit}.
-
-\subsection{Greeks}
-
-We calculate delta with central differences in the futures prices. The
-volatility curve is held fixed in moneyness during these bumps. We calculate
-vega by shifting one futures smile in parallel and repricing. The ledger
-records the Greeks per barrel, with vega per unit of decimal volatility.
-The signed Greeks of the long put and short call drive the hedge sizes in
-Section~\ref{sec:hedge}. In the earlier audit, the inception delta
-estimates agreed within the Monte Carlo sampling intervals, while the
-vega estimates differed beyond those intervals. Close prices therefore
-leave an open question about the hedge ratios. We use moment matching in
-both main hedging runs because it is fast enough for repeated repricing
-and gives finite differences without simulation noise
-\cite[Section 4.2]{pricing-audit}.
-
-\visual{03_pricing_risk}{Left panel compares inception values across candidate put strikes for both pricing methods with flat tails. The zero crossing gives the put strike. Right panel shows the daily delta with respect to each future.}
-
-\subsection{Testing a richer model}
-
-We tested a Normal Inverse Gaussian (NIG) model to see whether a richer
-distribution could improve the hedge. It runs both futures on a common
-random clock, allowing asymmetric returns and heavier tails. We fit the
-model to current out-of-the-money option quotes on both futures, with
-weights based on bid--ask spreads, and recalculate vega by bumping the
-market smile and fitting the model again. To isolate the effect of the
-hedge ratios, the experiment used NIG deltas and vegas to place orders
-while keeping the contract terms, GBM collar marks and execution rules
-of the matched historical comparison.
-
-The 32,768-path run with seed 42 used NIG sensitivities on 154 sessions
-and reverted to GBM on 142. In 94 cases the common clock could not match the
-target dependence. The hedge gained USD 86,900 before execution costs and
-funding, while execution cost rose by USD 1.96 million. The mean squared
-daily P\&L rose by 16.89\% relative to the GBM comparator and remained
-higher when we changed the seed or doubled the path count. We retained GBM
-because it gave a more consistently usable calibration and a lower hedge
-score after costs in this comparison \cite{nig-experiment}.
-
-%------------------------------------------------------------------------------
-% HEDGE DESIGN, VALUATION AND EXECUTION
-%------------------------------------------------------------------------------
+\PricingGreeks{} \PricingTiming{} We use moment matching for daily repricing because it gives repeatable values and Greeks without resampling. Monte Carlo measures the approximation error under the same model assumptions.
+\clearpage
 \section{Hedging Strategy}
-\label{sec:hedge}
+\subsection{From sensitivities to positions}
+We first measure how the put and short call change in value when either futures price or its volatility smile moves. For delta, we bump the futures price up and down and keep the smile fixed as a function of moneyness. For vega, we shift the relevant smile up in parallel. Observed fixings stay fixed during both calculations. We report vega in dollars for a one-percentage-point change in IV.
 
-Both strategies use listed options to hedge vega separately by collar leg
-and future. They size the option positions from vega and use the second
-future to offset its residual delta after the simulated option fills. A
-correlated underlying can serve as a proxy for the second future when the
-risk sensitivities can be estimated. The comparison uses the same collar,
-fixing calendar, pricing, and accounting rules.
-
-\textbf{Baseline.} The original selection rule looks within 10\% of the
-equivalent strike and requires at least five calendar days to expiry.
-It retains a contract that still meets the strike and maturity criteria.
-When it needs a replacement, it ranks eligible candidates by strike distance
-and uses the spread to break ties. An ordinary resize of a retained option
-requires a current quote that passes the trading filter. If that quote
-is unavailable, the position can stay above the new target.
-
-\textbf{Liquidity-aware.} The same strike and maturity criteria apply.
-When selecting a new contract, the strategy also considers the spread
-per unit of vega and how often the option had an eligible quote over the
-previous 20 trading sessions. That frequency limits increases in exposure.
-For reductions, it can use the current bid to sell a long position or
-the current ask to buy back a short position even when the quote fails
-the entry filter. The replay assumes execution at the observed quoted
-price. Available order-book depth is unknown.
-
-The first date in Figure~\ref{fig:04_liquidity} is 4 January 2021, nearly a
-year after inception. The position shown is the listed call used for the
-vega hedge. The liquidity-aware replay carried \ReductionBefore{} option
-lots into \LargestReductionDate. The raw bid was USD 0.01 per barrel, and
-the bid--ask spread was 160\% of the midpoint, above the 50\% entry limit.
-The baseline held \BaselineAtReduction{} lots at the close. The
-liquidity-aware rule sold \LargestReduction{} lots at the observed bid
-and closed the day at its target of \ReductionAfter{} lots. The execution
-cost was USD 18,750 relative to the settlement of USD 0.04 per barrel.
-
-\visual[.93]{04_liquidity}{Closing lots in the same listed option under both strategies, with the liquidity-aware target shown separately.}
-
-Over the full sample, the liquidity-aware strategy used this exception
-40 times across 35 sessions, reducing 1,126 option lots. In 26 cases,
-both strategies held the same option in the same hedge leg. The
-liquidity-aware strategy reduced 1,103 lots in those cases, while the
-baseline kept its positions unchanged. Across all 40 reductions, the
-execution cost relative to the observed settlements was USD 33,740.
-Section~\ref{sec:results} reports the effect of this rule on the backtest.
-
-\subsection{Sizing the hedge with scenarios}
-
-We also tested a sizing rule that revalued the portfolio under 81 joint
-price and volatility scenarios for the next session. It adjusted option
-lots to reduce expected squared P\&L while penalising execution costs and
-large departures from the Greek-based target. In the matched historical
-comparison, the score improved by about 2--3\%, with higher execution
-costs across the settings tested. After excluding 21 April 2020, the
-changes ranged from a 0.36\% improvement to a 0.66\% deterioration. Given
-this dependence on a single session, we kept the Greek-based sizing rule
-\cite{scenario-experiment}.
-
-\section{Marking the Hedge Options}
-\label{sec:marking}
-
-An open option continues to contribute to risk and P\&L when its settlement
-is missing. In that case we take the current future price and the implied
-volatilities at two or more strikes for the same date, underlying and
-expiry. We leave the target ticker out, interpolate IV linearly between
-peer strikes, and use the closest endpoint beyond them. We then apply
-Black-76 to estimate the settlement. The PCHIP tail test in
-Section~\ref{subsec:tails} concerns the smiles used to price the collar.
-
-\begin{table}[htbp]
-  \centering
-  \begin{tabular}{p{.39\linewidth} p{.50\linewidth}}
-    \toprule
-    Information available & Use in the backtest \\
-    \midrule
-    Current settlement & Observed mark for the open position. \\
-    Missing settlement with enough peers & Black-76 mark for the open position. \\
-    Eligible bid or ask for an order & Simulated fill at the observed quote. \\
-    Required quote side is missing & Order stays unfilled and the position stays open. \\
-    \bottomrule
-  \end{tabular}
-  \caption{Inputs to option marking and execution.}
-  \label{tab:marks}
-\end{table}
-
-The mark affects the change in inventory value and the difference between
-the fill and the mark when an order executes. We count each ticker once per
-session when it is held before or after rebalancing. In the liquidity-aware
-run with flat collar smile tails, \VariantMarks{} of \TotalMarks{} marks
-are theoretical, on \MarkDays{} sessions. Of these theoretical marks,
-\MarkOutsidePeers{} use strikes outside the peer range. Section~\ref{sec:audit}
-checks the estimated prices against observed settlements.
-
-%------------------------------------------------------------------------------
-% HISTORICAL CHECKS AND REPLICATION
-%------------------------------------------------------------------------------
-\section{In-Sample Results}
-\label{sec:results}
-
-\subsection{From daily positions to the backtest score}
-
-Each session starts by repricing the collar and marking the inventory
-carried from the previous close. After rebalancing, the ledger combines the
-changes in collar and inventory value, the difference between fills and
-marks, and SOFR interest on cash. It records exercise, assignment and final
-settlement separately. We reconcile daily hedged P\&L with the change in
-portfolio value. The assignment allows us to omit margin costs.
-
-The score is the mean squared daily hedged P\&L, including the opening
-session. With $T=\ReportSessions$ sessions, the score in USD$^2$ is
+For each future, we select a listed put to hedge the collar put and a listed call to hedge the collar call. This gives up to four positions. For a collar leg with signed vega $\nu_{\ell j}$ per barrel, we divide its total exposure by the vega of one listed lot and take the opposite sign. With notional $B$, lot size $L=1{,}000$ barrels and listed-option vega $v_O$ per barrel, the target is
 \begin{equation}
-  \mathrm{MSE} = \frac{1}{T}\sum_{t=1}^{T}\bigl(\text{P\&L}_t\bigr)^2 .
-  \label{eq:mse}
+ q_O=\operatorname{round}\left(-\frac{B\nu_{\ell j}}{Lv_O}\right).
 \end{equation}
+An eligible option must be within 10\% of the equivalent strike and have at least five calendar days to expiry. Normal keeps an eligible holding where possible and ranks replacements by strike distance, then by spread. \ProxyFinding{}
 
-\subsection{Baseline and liquidity-aware results}
+The options also have delta. After simulating those orders, we add the delta of the positions actually held to the collar delta. For May, we use the future to offset the resulting exposure. Let $q_i$ be the filled lots of listed option $i$, $\delta_{i2}$ its fixed-IV Black-76 delta with respect to May, and $\Delta_2$ the collar's May delta per barrel. The direct-hedge target is
+\begin{equation}
+ q_{F_2}=\operatorname{round}\left(-\frac{B\Delta_2+L\sum_i q_i\delta_{i2}}{L}\right).
+\end{equation}
+Lot rounding or a missing execution quote can leave residual May delta. We set the voluntary April-future target to zero. Exercise and assignment can still create futures positions through clearing.
+\subsection{Why separate vegas and a zero front target?}
+The put and short call usually have vegas of opposite signs. Their sum tells us how the collar responds to a parallel move in the smile. If volatility moves only near the put strike, the put can still gain or lose value even when that sum is small. Separate hedges let us place protection near the relevant strikes. Figure~\ref{fig:hedge-vega} compares the two collar vegas with what remains after the option fills.
 
-\begin{table}[htbp]
-  \centering
-  \begin{tabular}{lrr}
-    \toprule
-    Measure & Baseline (10\% / five days) & Liquidity-aware \\
-    \midrule
-    MSE (million USD$^2$) & \BaseMSE & \VariantMSE \\
-    Cumulative P\&L (USD) & \BaseCumulative & \VariantCumulative \\
-    Execution costs (USD) & \BaseCost & \VariantCost \\
-    Theoretical option marks & \BaseMarks & \VariantMarks \\
-    Terminal inventory & Closed & Closed \\
-    \bottomrule
-  \end{tabular}
-  \caption{Main backtests with moment matching and flat smile tails.}
-  \label{tab:results}
-\end{table}
+\begin{center}
+\includegraphics[width=.94\linewidth]{figures/hedge_vega.pdf}
+\captionof{figure}{Close-of-session vega in the Normal replay. The remaining vega adds the contributions of the OTC legs and the listed option inventory for the same future. Each panel uses its own vertical scale.}\label{fig:hedge-vega}
+\end{center}
 
-\visual{06_results}{Left panel shows cumulative P\&L. Right panel shows the monthly contributions, which sum to the full-sample MSE.}
+The options we buy or sell for vega also change delta. In Figure~\ref{fig:hedge-delta}, compare the collar and listed-option lines first. They often move in opposite directions, so the combined position is already less sensitive to price. For May, we then use the future to offset the remaining delta. For April, the total shown is the exposure left after the option hedge.
 
-The opening session accounts for \OpeningShare\% of the sum of squared
-daily P\&L in the benchmark. We keep it in the main score and also examine
-performance after opening when comparing the smile tails.
+\begin{center}
+\includegraphics[width=.94\linewidth]{figures/hedge_delta.pdf}
+\captionof{figure}{Close-of-session delta in the Normal replay, in equivalent barrels. The total includes the OTC collar, the listed option inventory and the futures actually held. Each panel uses its own vertical scale.}\label{fig:hedge-delta}
+\end{center}
 
-A separate Monte Carlo run with the current fixing schedule and the
-baseline hedge rule scored 419.05 million USD$^2$, compared with
-\BaseMSE{} for moment matching. The Monte Carlo run used one seed and
-recalibrated the put strike, so this comparison includes changes in the
-contract strike, daily values and hedge ratios. The fixed-strike audit
-answers the narrower question of pricing accuracy
-\cite[Section 4.1]{pricing-audit}.
+To check the April decision, we kept the option and May futures fills fixed and added an April futures position targeted at the remaining April delta. The test uses observed bid and ask, whole lots, and SOFR on the additional cash flows. \OverlayFinding{} This comparison measures the effect of adding that one rule to the existing hedge.
+\clearpage
+\subsection{Alternative approaches}
+Two alternatives explain the scope of the final strategy. A common-clock Normal Inverse Gaussian (NIG) model can represent asymmetric returns and heavier tails. Using it for a daily hedge adds the problem of fitting both smiles and a common dependence structure, then obtaining stable vegas after recalibration \cite{nig}. Scenario sizing changes the trading decision directly by selecting lots against joint futures and volatility moves, with a penalty for trading costs. It depends on how accurately those scenarios describe the next session \cite{scenario}. We use GBM moments and Greek-based sizing as the reference. The numerical comparisons below cover the current contract and focus on changes to execution, smile tails and the pricing method.
 
-\subsection{Effect of the liquidity-aware exit rule}
+\subsection{Liquidity-aware option selection}
+Liquidity-aware selection uses the spread relative to vega and the recent frequency of eligible quotes. The same frequency limits increases in position size. During a contract replacement, both strategies can close the old position at a valid current price. The extra liquidity-aware rule applies when we keep a contract but want less of it. It allows a sell at the current bid or a buyback at the current ask even if the quote fails the entry filters. The executable side must be observed. Available market depth is unknown.
 
-To measure the effect of the exit rule, we ran the liquidity-aware
-strategy twice with the same option selection and sizing rules.
-The two runs differed only in whether a position could be reduced using
-a quote that failed the entry filter. Allowing these trades lowered the
-mean squared daily P\&L from 423.74 to 422.75 million USD$^2$, a reduction
-of 0.23\%. Cumulative P\&L fell by USD 7,453 because the additional
-execution costs exceeded the gains on the hedge positions.
+\begin{center}\small
+\begin{tabular}{lr}\toprule
+Largest reduction & Observed result\\\midrule
+\ReductionExampleRows
+\bottomrule\end{tabular}
+\captionof{table}{Largest reduction using a quote outside the entry filters. Execution cost is relative to the observed settlement.}
+\end{center}
 
-\subsection{Effect of the smile tail rule on P\&L}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{Y r}\toprule
+Use of the exit rule over the replay & Observed result\\\midrule
+\ReductionTotalsRows
+\bottomrule\end{tabularx}
+\captionof{table}{Trade counts and lots reduced using the exit exception. Comparable trades are those where Normal held the same ticker in the same hedge leg and kept its position unchanged.}
+\end{center}
 
-With the liquidity-aware strategy and the put strike recalculated under
-each rule ($\ReportKput$ for flat tails and $\CubicPut$ for bounded cubic tails),
-the MSE is \VariantMSE{} million USD$^2$ for flat tails and
-\CubicMSE{} million USD$^2$ for bounded cubic tails. From the second session
-onward it is \FlatPostOpenMSE{} and \CubicPostOpenMSE{}, respectively.
-This comparison includes each rule's effect on the initial strike and the
-resulting hedge. We keep flat tails as the reference specification and
-report the resulting model sensitivity through the cubic comparison.
-The historical MSE and the withheld-node IV error answer different
-questions. A choice based on the training sample still needs a separate
-out-of-sample check.
+\begin{center}\small
+\begin{tabular}{lrr}\toprule
+Measure & Exception off & Exception on\\\midrule
+\ReductionComparisonRows
+\bottomrule\end{tabular}
+\captionof{table}{Liquidity-aware replays with the same selection and sizing rules. The only rule changed is permission to reduce a retained position using a quote outside the entry filters.}
+\end{center}
 
+The rule makes it possible to reduce exposure sooner. The price accepted to exit can raise execution costs, so the replay compares the resulting daily risk and cumulative P\&L separately.
+\clearpage
+\section{Daily Backtest and P\&L Accounting}
+The strategy is implemented as a daily replay, with distinct target and executed positions. Each session updates current market data and any observed fixing, recalibrates the model, reprices the OTC collar and marks inherited inventory. Option orders are simulated first; futures orders are then sized against the resulting inventory. Purchases use the observed ask, sales the observed bid, and quantities are whole lots. A missing required quote side blocks the order.
+
+Let $q_{i,t-1}$ denote the position in listed instrument $i$ carried into session $t$, $m_{i,t}$ its per-barrel settlement or mark, $\Delta q_{i,t}$ the signed trade and $p_{i,t}$ its execution price. For an ordinary futures-style margined position, the inherited variation margin and trade contribution relative to mark are
+\begin{align}
+ \mathrm{VM}_{i,t}&=Lq_{i,t-1}(m_{i,t}-m_{i,t-1}),\\
+ \mathrm{Exec}_{i,t}&=L\Delta q_{i,t}(m_{i,t}-p_{i,t}).
+\end{align}
+The execution term captures the spread and any difference between settlement and the traded side. For the futures-style listed options, premiums are marked to market daily, rather than paid as an upfront option premium. Cash includes these flows and SOFR interest on prior cash using realised ACT/360 accrual. Exercise, assignment and final settlement are recorded separately. The accounting must recognise the option's intrinsic value and the resulting futures position without double counting. Margin costs are omitted as permitted by the assignment.
+
+Let $V_t$ be the dollar OTC value and $C_t$ cash after the daily flows. The combined value is $W_t=V_t+C_t$, with the daily hedged P\&L $\pi_t=W_t-W_{t-1}$. On the final session the ledger includes the known OTC payoff in $V_t$. The score is
+\begin{equation}
+ \mathrm{MSE}=\frac{1}{n}\sum_{t=1}^{n}\pi_t^2,
+ \qquad \mathrm{RMSE}=\sqrt{\mathrm{MSE}},\qquad n=297.
+\end{equation}
+The opening session is included. The ledger records blocked orders and reconciles the daily P\&L with the change in portfolio value. Both main training replays finish with closed hedge inventory.
+\subsection{Timing assumptions and operational limits}
+The model uses available fixings and current or earlier market observations. Historical quote coverage and regressions do not use future dates. However, the data are daily snapshots without intraday timestamps: the replay assumes that the current executable sides are available for the daily rebalancing decision. It does not establish intraday execution or depth. A missing settlement can require a theoretical mark for a held option; a missing trading side cannot be replaced with a theoretical fill. Exercise or blocked closing orders can create inventory that must be handled under the applicable clearing convention, rather than silently discarded at the cutoff.
+
+\clearpage
+\section{In-Sample Results}\label{sec:results}
+The main comparison uses the classroom-confirmed 19+1 fixing rule, moment matching, $K_p=44.3276$ USD/bbl, PCHIP interpolation and flat tails. The strategies share the same OTC valuation path. Results are reported on the full 297-session backtest.
+\begin{center}\small
+\begin{tabular}{lrr}\toprule
+Measure & \textbf{Normal (reference)} & Liquidity-aware\\\midrule
+MSE (million USD$^2$) & \textbf{424.124} & 422.747\\
+MSE after opening (million USD$^2$) & 123.55 & 123.70\\
+RMSE (USD) & 20,594 & 20,561\\
+Cumulative P\&L (USD) & $-658{,}872$ & $-642{,}534$\\
+Execution costs (USD) & 427,360 & 441,980\\
+Theoretical option marks & 448 & 400\\
+Terminal inventory & Closed & Closed\\\bottomrule
+\end{tabular}
+\captionof{table}{Main backtests under the same 19+1 collar. RMSE is the square root of the corresponding MSE; displayed values are rounded.}
+\end{center}
+\plot[.96]{06_results}{Cumulative P\&L and monthly contributions to the MSE. The monthly contributions sum to the full-sample score.}
+The liquidity-aware variant lowers the full-sample MSE by 0.32\%, reduces theoretical marks by 48 (10.7\%) and improves cumulative P\&L by 16,338 USD, while increasing execution costs by 14,620 USD. Its score advantage comes entirely from inception. The ledger records opening losses of 298,990 USD for Normal and 298,230 USD for liquidity-aware. Over the subsequent sessions, the Normal MSE is slightly lower. We retain Normal as the reference policy.
+
+ A separate 19+1 Monte Carlo run with the baseline hedge scored 419.05 million USD$^2$, but used one seed and a different zero-cost strike. It is not a pure comparison of hedge quality. For the liquidity-aware variant, bounded cubic tails (with put strike re-solved) give 437.99 million USD$^2$ versus 422.75 for flat tails; from the second session onward the respective MSEs are 140.30 and 123.70. We therefore keep flat tails despite the lower held-out edge-node IV error under bounded cubic extrapolation.
+\clearpage
 \section{Sensitivity to Theoretical Option Marks}
-\label{sec:audit}
+An open listed option must continue contributing to the hedge P\&L even when its settlement is missing. In that case the marking procedure uses two or more eligible same-date, same-underlying and same-expiry peer strikes, leaving out the target ticker. IV is interpolated linearly in strike and held flat beyond the peer range. Black-76 then gives the estimated settlement. An estimated mark enters inventory valuation and execution accounting; it is not an executable quote. If a ticker has an observed settlement but is excluded from calibration, we still mark at that settlement while its Greeks may use peer-estimated IV. Thus a theoretical IV does not necessarily imply a theoretical P\&L mark.
+\begin{center}\small
+\begin{tabularx}{\linewidth}{Y Y}\toprule
+Information available & Treatment\\\midrule
+Current observed settlement & Use the observed mark, even if Greeks use peer IV\\
+Missing settlement with sufficient peers & Use the theoretical Black-76 mark\\
+Current valid executable quote side & Fill at the observed bid or ask, subject to entry, replacement and resizing rules\\
+Missing required quote side & Leave the order unfilled\\\bottomrule
+\end{tabularx}
+\captionof{table}{Distinction between valuation and execution.}
+\end{center}
+In the 19+1 liquidity-aware replay, 400 of 1,113 option marks are theoretical, on 224 sessions. All 400 are outside the peer strike range. Normal uses 448 theoretical marks. The absence of observed settlements is therefore a material limitation of the measured score.
 
-We hide observed settlements one ticker at a time, reprice using the other
-quotes, and compare the estimates with the observed values. We separate
-options inside and outside the peer strike range because the latter require
-extrapolation. We use the observed error distributions to perturb the
-missing marks while holding executed orders and their prices fixed.
+We assess mark quality by hiding one observed settlement at a time, rebuilding it from the other strikes and comparing it with the withheld price. \MarkAuditFinding{} Deep missing strikes can behave differently from observable holdouts. To measure score sensitivity, we perturb the missing marks using the empirical exterior error distribution while holding trading decisions and fill prices fixed. In the liquidity-aware replay the P90 perturbation raises the MSE to 601.42 million USD$^2$ (about 42.3\% above the original replay).
+\plot[.91]{07_mark_audit}{Held-out settlement-minus-model errors and RMSE under alternative marks with unchanged fills. Alternating shocks are deliberately adverse diagnostic paths, not forecasts.}
+The mark perturbation measures sensitivity of historical accounting, not the outcome of an alternative dynamic trading strategy. The true settlements are unknown. The assignment requires daily P\&L but gives no explicit missing-settlement substitution rule; the theoretical marking convention is therefore an assumption, and the score is conditional on it. The reserved contract's longer horizon may also increase the risk of losing an option hedge when a roll is blocked.
+\clearpage
+\section{Conclusion and Out-of-Sample Protocol}
+Moment matching under correlated GBMs provides a practical way to reprice the collar and size the hedge each day. The fixed-strike Monte Carlo check measures how the approximation affects prices and sensitivities at observed market states.
 
-\visual[.83]{07_mark_audit}{Left panel shows the median and the 10th--90th percentile range of pricing errors. Right panel shows the central P\&L RMSE, the 90th percentile shock, and the worse of two alternating shocks with the same fills.}
-
-The 90th percentile shock gives an MSE of \VariantStressMSE{} million USD$^2$
-in the liquidity-aware run. When both marks and Greeks depend on the same
-model, their apparent agreement can understate model risk. This test
-estimates how much the historical score changes when the marks change.
-Hiding adjacent strikes or blocks of dates would test larger data gaps.
-Actual settlements on missing days remain unknown.
-
-\newpage
-\section{Replication and Out-of-Sample Protocol}
-\label{sec:replication}
-
-The Python package exports a daily ledger and a JSON summary. The figures
-and the reported numbers can be rebuilt with the following commands.
-\begin{verbatim}
+The listed options hedge vega separately by collar leg and future. They also offset part of the collar delta, and the May future covers the remaining May exposure. On the 19+1 contract, Normal achieves an MSE of 424.124 million USD$^2$ with closed terminal inventory. The liquidity-aware variant facilitates position reductions and reduces theoretical marks, while incurring higher execution costs. Its modest full-sample score gain comes from inception. We retain Normal as the reference for the longer contract. Missing settlements, quote depth, opening costs and model-dependent Greeks remain the main uncertainties.
+\subsection{Replication and reserved contract}
+The package exports a daily ledger and summary. The documented branch commands for the training comparison are:
+\begin{small}\begin{verbatim}
 python main.py --mark-audit --verify-benchmark
 python main.py --liquidity-aware
 python main.py --liquidity-aware --smile-extrapolation pchip
 python main.py --pricing monte-carlo
 python -m report.generate_figures
-\end{verbatim}
-
-The out-of-sample exercise uses a new issue on 6 April 2021 and October
-2022 fixings from the Dec22 and Jan23 futures. We apply the same roll
-convention, keep $K_c=78$, and solve for a new zero-cost $K_p$. The separate
-one-page submission reports portfolio value, squared daily P\&L, and MSE
-through the final October session. The reserved dataset extends through
-22 December 2022~\cite{assignment}.
-
-{\small
-\begin{thebibliography}{9}
-\setlength{\itemsep}{2pt}
-\setlength{\parsep}{0pt}
-\bibitem{assignment}
-\emph{Calibration and Hedging LAB}. Computational Finance 2025/2026,
-assignment, Sections 1--3 and Annexes A--B.
-\bibitem{hedging-note}
-L. Targa and N. Sabino, \emph{Pricing the Energy Asian/Basket Zero-Cost Collar}.
-Computational Finance 2026/2027, technical note.
-\bibitem{ice}
-ICE Futures Europe, \href{https://www.ice.com/products/218/Brent-Crude-American-styl}{Brent option specifications}
-and \href{https://www.ice.com/holiday-hours}{market calendars}.
-\bibitem{black}
-F. Black, \emph{The pricing of commodity contracts}.
-Journal of Financial Economics, 3(1--2), 167--179, 1976.
-\bibitem{scipy-pchip}
-SciPy documentation, \href{https://docs.scipy.org/doc/scipy/reference/generated/scipy.interpolate.PchipInterpolator.html}{PchipInterpolator}.
-\bibitem{pricing-audit}
-HedgingLab companion research report, \emph{Pricing and Hedging an Asian Brent Collar}, Section 4.
-\bibitem{nig-experiment}
-HedgingLab research archive (\texttt{1f212b1}), \emph{NIG experiment with GBM fallback}.
-\nolinkurl{experiments/nig/README.md}.
-\bibitem{scenario-experiment}
-HedgingLab archive (\texttt{1f212b1}), \emph{Scenario-based option sizing}.
-\nolinkurl{experiments/scenario_hedge/README.md}.
+\end{verbatim}\end{small}
+The reserved issue date is 6 April 2021; October 2022 fixing prices reference Dec22 and Jan23 futures. Applying the same classroom roll convention implies 20 front fixings and one second-future fixing, subject to the supplied trading calendar. We keep $K_c=78$, solve a new zero-cost $K_p$ using issue-date inputs, recalibrate and rebalance with the same code and score only through the final October session (31 October 2022). The reserved dataset extends through 22 December 2022; later observations must not enter earlier decisions. The required separate one-page test report will contain portfolio value, squared daily P\&L and the MSE \cite{assignment}. No realised reserved-sample observations are used in this training report.
+\begingroup\small
+\renewcommand{\refname}{References}
+\begin{thebibliography}{8}
+\setlength{\itemsep}{1pt}
+\raggedright
+\bibitem{assignment} \emph{Calibration and Hedging LAB}. Computational Finance 2025/2026, assignment, Sections 1--3 and Annexes A--B (fixing convention clarified in class).
+\bibitem{note} L. Targa and N. Sabino, \emph{Pricing the Energy Asian/Basket Zero-Cost Collar}. Computational Finance 2026/2027, technical note.
+\bibitem{black} F. Black, The pricing of commodity contracts. \emph{Journal of Financial Economics}, 3(1--2), 167--179, 1976.
+\bibitem{ice} ICE Futures Europe, Brent futures and option specifications and market calendars.
+\bibitem{pchip} SciPy documentation, \emph{PchipInterpolator}.
+\bibitem{nig} HedgingLab research archive (1f212b1), NIG experiment with GBM fallback, \nolinkurl{experiments/nig/README.md}.
+\bibitem{scenario} HedgingLab research archive (1f212b1), scenario-based option sizing, \nolinkurl{experiments/scenario_hedge/README.md}.
 \end{thebibliography}
-}
-
+\endgroup
 \end{document}

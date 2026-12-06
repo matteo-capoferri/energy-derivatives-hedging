@@ -1,0 +1,40 @@
+% Derived from the current training replays and their diagnostics.
+\newcommand{\PricingRows}{%
+6 Jan. 2020 & $0.0114$ (0.0194) & $0.0152$ (0.0265)\\
+21 Apr. 2020 & $0.0035$ (0.0124) & $0.0112$ (0.0168)\\
+25 Feb. 2021 & $0.0000$ (0.0000) & $0.0000$ (0.0000)\\
+}
+\newcommand{\PricingGreeks}{%
+The price and delta differences lie within the estimated Monte Carlo intervals on these dates. At inception, the May vega differences for both legs exceed their sampling intervals. With one fixing left on 25 February, both legs are worth zero in this snapshot.
+}
+\newcommand{\PricingTiming}{%
+At inception, one call returning both leg values and their Greeks took a median of 22.6 ms with moment matching and 340 ms with Monte Carlo using one batch, with market inputs already loaded.
+}
+\newcommand{\ProxyFinding}{%
+The engine can use an option on a correlated future when a suitable May option is unavailable. It then scales vega using ATM IV changes and maps option delta back to the two reference futures. The fallback selected a proxy in 10 leg-sessions under Normal and 13 under liquidity-aware. Every proxy target was zero lots, so no proxy entered the executed hedge or its delta.
+}
+\newcommand{\OverlayFinding}{%
+The MSE increased from 424.12 to 3,644.12 million USD$^2$. This supports retaining the option hedge without an additional April futures position under the rule tested.
+}
+\newcommand{\ReductionExampleRows}{%
+Date and option & 5 Jan. 2021, COJ21 call at USD 80/bbl\\
+Bid accepted / settlement (USD/bbl) & 0.01 / 0.04\\
+Spread / entry limit & 160\% / 50\%\\
+Liquidity-aware lots before / after & 962 / 337\\
+Lots sold / Normal closing lots & 625 / 998\\
+Cost of the sale (USD) & 18,750\\
+}
+\newcommand{\ReductionTotalsRows}{%
+Quote-frequency lookback (trading sessions) & 20\\
+Position reductions / sessions & 40 / 35\\
+Lots reduced & 1,126\\
+Comparable trades / lots reduced & 26 / 1,103\\
+Total execution cost relative to settlement (USD) & 33,740\\
+}
+\newcommand{\ReductionComparisonRows}{%
+MSE (million USD$^2$) & 423.74 & 422.75\\
+Cumulative P\&L (USD) & $-635,081$ & $-642,534$\\
+}
+\newcommand{\MarkAuditFinding}{%
+On the current tape the held-out RMSE is 0.0053 USD/bbl on 2,982 interior prices and 0.0890 USD/bbl on 538 exterior prices.
+}
