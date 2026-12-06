@@ -220,40 +220,40 @@ def vanilla_validation_figure():
     save(fig, "09_vanilla_validation")
 
 
-def liquidity_figure(market, daily):
-    """Save the largest raw-quote reduction case from the replay and its observed bid/ask."""
-    fig, (inventory, quote) = plt.subplots(1, 2, figsize=(7.1, 3.0), layout="constrained")
+def largest_raw_reduction(daily):
+    """Return the date and option leg of the largest reduction at a raw quote."""
     reductions = daily[[f"{leg}_raw_reduction_lots" for leg in LEG_NAMES]].stack()
     day, column = reductions.idxmax()
-    leg = column.removesuffix("_raw_reduction_lots")
-    ticker = daily.at[day, f"held_{leg}_ticker"]
-    position = daily.index.get_loc(day)
-    window = daily.iloc[position - 1:position + 5]
-    x = np.arange(len(window))
-    setup_axis(inventory, f"{ticker.removesuffix(' Comdty')} · position and target")
-    inventory.plot(x, window[f"target_{leg}_quantity"], "o--", label="Target", color=GRAY, ms=4)
-    inventory.step(x, window[f"held_{leg}_quantity"], where="mid", label="Held", color=TEAL, lw=2)
-    inventory.scatter(x, window[f"held_{leg}_quantity"], color=TEAL, s=15)
-    inventory.annotate(f"{int(reductions.at[(day, column)])} lots reduced", (1, window[f"held_{leg}_quantity"].iloc[1]),
-                       xytext=(1.35, window[f"held_{leg}_quantity"].iloc[0] * .72), color=NAVY,
-                       arrowprops=dict(arrowstyle="->", color=GRAY), fontsize=8)
-    inventory.set(xticks=x, xticklabels=window.index.strftime("%d/%m"), ylabel="Lots at close")
-    inventory.legend(frameon=False, loc="upper right")
+    return day, column.removesuffix("_raw_reduction_lots")
 
-    row = market.marking_quotes.loc[lambda q: q.date.eq(day) & q.option_ticker.eq(ticker)].iloc[0]
-    prices = [row.option_bid, row.settlement_price, row.option_ask]
-    setup_axis(quote, f"{day:%d/%m/%Y} · raw quotes", grid=False)
-    quote.plot([prices[0], prices[2]], [0, 0], color=GRID, lw=4, solid_capstyle="round")
-    for x_value, label, color, y, va in zip(prices, ["Bid", "Settlement", "Ask"],
-                                            [TEAL, GRAY, NAVY], [.22, -.2, .22], ["bottom", "top", "bottom"]):
-        quote.scatter(x_value, 0, color=color, zorder=3, s=42)
-        quote.text(x_value, y, f"{label}\n{format_number(x_value, 2)}", ha="center", va=va, color=color, fontsize=8)
-    spread = 100 * (prices[2] - prices[0]) / ((prices[0] + prices[2]) / 2)
-    quote.text(.5, .15, f"Relative spread {format_number(spread, 0)}%\nEntry limit 50%",
-               transform=quote.transAxes, ha="center", color=GRAY, fontsize=8)
-    pad = (prices[2] - prices[0]) * .35
-    quote.set(xlim=(prices[0] - pad, prices[2] + pad), ylim=(-1, .95), yticks=[], xlabel="USD/bbl")
-    quote.spines[["left"]].set_visible(False)
+
+def liquidity_figure(benchmark, daily):
+    """Compare closing option lots around the largest raw-quote reduction."""
+    fig, inventory = plt.subplots(figsize=(6.55, 2.85), layout="constrained")
+    day, leg = largest_raw_reduction(daily)
+    ticker = daily.at[day, f"selected_{leg}_ticker"]
+    position = daily.index.get_loc(day)
+    window = daily.iloc[max(0, position - 1):position + 5]
+    x = np.arange(len(window))
+    option_type = leg.removeprefix("may_").capitalize()
+    setup_axis(inventory, f"{option_type} option {ticker.removesuffix(' Comdty')}")
+    target = window[f"target_{leg}_quantity"].where(window[f"target_{leg}_ticker"].eq(ticker))
+    inventory.plot(x, target, "o--", label="Liquidity-aware target", color=GRAY, ms=3, lw=1.2)
+    for frame, label, color in ((benchmark.loc[window.index], "Baseline held", NAVY),
+                                (window, "Liquidity-aware held", TEAL)):
+        held = frame[f"held_{leg}_quantity"].where(frame[f"held_{leg}_ticker"].eq(ticker), 0)
+        inventory.step(x, held, where="post", label=label, color=color, lw=2)
+        inventory.scatter(x, held, color=color, s=21, zorder=3)
+
+    event_x = window.index.get_loc(day)
+    at_close = window.at[day, f"held_{leg}_quantity"]
+    reduced = window.at[day, f"{leg}_raw_reduction_lots"]
+    inventory.annotate(f"{int(reduced)} lots reduced", (event_x, at_close),
+                       xytext=(12, 35), textcoords="offset points", color=TEAL,
+                       arrowprops=dict(arrowstyle="->", color=TEAL), fontsize=8)
+    inventory.set(xticks=x, xticklabels=window.index.strftime("%d %b"),
+                  xlabel=str(day.year), ylabel="Option lots at the close")
+    inventory.legend(frameon=False, loc="center right")
     save(fig, "04_liquidity")
 
 
@@ -337,7 +337,8 @@ def audit_figure(baseline, variant):
 def write_facts(baseline, benchmark, variant, daily, cubic, cubic_daily, monte_carlo):
     """Write the numbers used in the report from matching training replays."""
     sq = benchmark.hedged_pnl.pow(2)
-    cases = daily[[f"{leg}_raw_reduction_lots" for leg in LEG_NAMES]].stack()
+    date, leg = largest_raw_reduction(daily)
+    previous_date = daily.index[daily.index.get_loc(date) - 1]
     smile = variant["collar_smile"]
     edge = smile["edge_validation"]
     marks = variant["option_mark_coverage"]
@@ -361,12 +362,14 @@ def write_facts(baseline, benchmark, variant, daily, cubic, cubic_daily, monte_c
         "TotalMarks": (marks["observed"] + variant["model_marks"], 0),
         "MarkOutsidePeers": (marks["model_outside_peer_range"], 0),
         "MarkDays": (variant["modeled_sessions"], 0), "OpeningShare": (100 * sq.iloc[0] / sq.sum(), 1),
-        "LargestReduction": (cases.max(), 0),
+        "LargestReduction": (daily.at[date, f"{leg}_raw_reduction_lots"], 0),
+        "ReductionBefore": (daily.at[previous_date, f"held_{leg}_quantity"], 0),
+        "ReductionAfter": (daily.at[date, f"held_{leg}_quantity"], 0),
+        "BaselineAtReduction": (benchmark.at[date, f"held_{leg}_quantity"], 0),
         "VariantStressMSE": (variant["mark_audit"]["fixed_book_scenarios"]["p90"]["mse"] / 1e6, 2),
     }
     macros = [r"\newcommand{" + "\\" + key + "}{" + format_number(value, places) + "}"
               for key, (value, places) in facts.items()]
-    date = cases.idxmax()[0]
     macros.append(r"\newcommand{\LargestReductionDate}{" + f"{date.day} {date:%B %Y}" + "}")
     (REPORT / "facts.tex").write_text("% Generated by python -m report.generate_figures.\n"
                                       + "\n".join(macros) + "\n", encoding="utf-8")
@@ -404,7 +407,7 @@ def main():
     smile_tails_figure(smiles, daily.index)
     pricing_figure(variant, market, smiles, schedule, daily)
     vanilla_validation_figure()
-    liquidity_figure(market, daily)
+    liquidity_figure(benchmark, daily)
     ledger_figure(daily)
     results_figure(benchmark, daily)
     audit_figure(baseline, variant)

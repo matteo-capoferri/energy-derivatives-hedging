@@ -301,39 +301,51 @@ shown later in Section~\ref{sec:hedge}.
 %------------------------------------------------------------------------------
 % HEDGE DESIGN, VALUATION AND EXECUTION
 %------------------------------------------------------------------------------
-\section{Hedge Construction and Execution}
+\section{Hedging Strategy}
 \label{sec:hedge}
 
-The market maker rebalances the hedge with the available futures and
-listed options until the final fixing.
-We manage the collar's volatility exposures separately by option leg and
-future. We use the second future to offset its residual delta after option
-trades. The benchmark and the liquidity-aware variant share the pricing,
-accounting, and settlement rules.
+Both strategies use listed options to hedge vega separately by collar leg
+and future. They size the option positions from vega and use the second
+future to offset its residual delta after the simulated option fills. A
+correlated underlying can serve as a proxy for the second future when the
+risk sensitivities can be estimated. The comparison uses the same collar,
+fixing calendar, pricing, and accounting rules.
 
-\begin{enumerate}
-  \item \textbf{Selection.} We look for options within 10\% of the equivalent
-    strike and with at least five calendar days to expiry. A correlated
-    underlying can serve as a proxy for the second future when the risk
-    sensitivities can be estimated. The liquidity-aware variant ranks new
-    candidates by strike distance, spread per unit of vega, and the frequency
-    of eligible quotes over the previous 20 sessions.
-  \item \textbf{Sizing.} The target lot count offsets vega. In the
-    liquidity-aware variant, past quote frequency limits increases in exposure.
-  \item \textbf{Execution.} We buy at the observed ask and sell at the observed
-    bid. The liquidity-aware rule can reduce an existing position toward zero
-    using an available side of the raw quote when the quote fails the entry
-    filter. The replay has quoted prices, and historical depth is unavailable.
-  \item \textbf{Futures rebalance.} We recompute the second-future delta after
-    the option fills and offset that residual with futures. The first-future
-    trading target is zero.
-\end{enumerate}
+\textbf{Baseline.} The original selection rule looks within 10\% of the
+equivalent strike and requires at least five calendar days to expiry.
+It retains a contract that still meets the strike and maturity criteria.
+When it needs a replacement, it ranks eligible candidates by strike distance
+and uses the spread to break ties. An ordinary resize of a retained option
+requires a current quote that passes the trading filter. If that quote
+is unavailable, the position can stay above the new target.
 
-\visual{04_liquidity}{The largest reduction on a raw quote is \LargestReduction{} lots on \LargestReductionDate. The two panels show the target and actual position, and the bid, ask, and settlement used to interpret the move.}
+\textbf{Liquidity-aware.} The same strike and maturity criteria apply.
+When selecting a new contract, the strategy also considers the spread
+per unit of vega and how often the option had an eligible quote over the
+previous 20 trading sessions. That frequency limits increases in exposure.
+For reductions, it can use the current bid to sell a long position or
+the current ask to buy back a short position even when the quote fails
+the entry filter. The replay assumes execution at the observed quoted
+price. Available order-book depth is unknown.
 
-The daily ledger records the target, actual inventory, and reason for any
-blocked order. Figure~\ref{fig:04_liquidity} illustrates how the available
-side of a quote can support a reduction in an existing position.
+The first date in Figure~\ref{fig:04_liquidity} is 4 January 2021, nearly a
+year after inception. The position shown is the listed call used for the
+vega hedge. The liquidity-aware replay carried \ReductionBefore{} option
+lots into \LargestReductionDate. The raw bid was USD 0.01 per barrel, and
+the bid--ask spread was 160\% of the midpoint, above the 50\% entry limit.
+The baseline held \BaselineAtReduction{} lots at the close. The
+liquidity-aware rule sold \LargestReduction{} lots at the observed bid
+and closed the day at its target of \ReductionAfter{} lots.
+
+\visual[.93]{04_liquidity}{Closing lots in the same listed option under both strategies, with the liquidity-aware target shown separately.}
+
+The liquidity rules aim to make the hedge easier to unwind when the target
+changes. Across 297 trading sessions, the liquidity-aware strategy reduced
+1,126 option lots in 40 position reductions on 35 days using observed
+quotes that failed the entry filter. In 26 of these cases, both strategies
+held the same option in the same hedge leg. The baseline left that position
+unchanged in all 26 cases. The full backtest results are reported in
+Section~\ref{sec:results}.
 
 \section{Marking the Hedge Options}
 \label{sec:marking}
@@ -407,7 +419,7 @@ session. With $T=\ReportSessions$ sessions, the score in USD$^2$ is
   \centering
   \begin{tabular}{lrr}
     \toprule
-    Measure & PCHIP Normal & Liquidity-aware \\
+    Measure & Baseline (10\% / five days) & Liquidity-aware \\
     \midrule
     MSE (million USD$^2$) & \BaseMSE & \VariantMSE \\
     Cumulative P\&L (USD) & \BaseCumulative & \VariantCumulative \\
