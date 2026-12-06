@@ -44,6 +44,7 @@ def main(argv=None):
             marking_quotes=market.marking_quotes, calibration_quotes=market.calibration_quotes,
             final_futures=final_futures, last_trade_dates=last_trade_dates, event_cash_index=cash_index,
             liquidity_aware=args.liquidity_aware, audit_marks=audit_requested,
+            weekly_front_hedge=args.weekly_front_hedge,
         )
 
         # 5. Check withheld smile edges and, if requested, stress theoretical marks at fixed fills.
@@ -56,12 +57,19 @@ def main(argv=None):
         # 6. Compute the score and verify the benchmark before exporting the results.
         report = summarize(args.config, config, settings, daily, args.liquidity_aware,
                            mark_audit=mark_audit, smile_audit=smile_audit)
+        if args.weekly_front_hedge:
+            report["front_hedge"] = {
+                "schedule": "weekly", "trading_sessions": int(daily.front_futures_turnover.gt(0).sum()),
+                "turnover_lots": int(daily.front_futures_turnover.sum()),
+                "execution_cost_usd": float(-daily.front_futures_execution_pnl.sum()),
+            }
         verify_training_score(args, config, report["mse"])
     except ValueError as exc:
         parser.error(str(exc))
 
     output = args.output_dir or output_directory(args.config, args.liquidity_aware, audit_requested,
-                                                  args.pricing, args.smile_extrapolation)
+                                                  args.pricing, args.smile_extrapolation,
+                                                  weekly_front_hedge=args.weekly_front_hedge)
     export_results(output, daily, report)
     print_results(report, output)
 
