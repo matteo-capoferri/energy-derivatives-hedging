@@ -13,6 +13,7 @@
 \titlespacing*{\subsection}{0pt}{1.5ex}{.7ex}
 \setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
 \setcounter{tocdepth}{1}
+\renewcommand{\contentsname}{Index}
 \captionsetup{font=small,labelfont={bf,color=navy},labelsep=colon,justification=raggedright,singlelinecheck=false,skip=5pt,hypcap=false}
 \newcolumntype{Y}{>{\raggedright\arraybackslash}X}
 \newcommand{\plot}[3][.94]{\begin{center}\includegraphics[width=#1\linewidth]{figures/#2.pdf}\captionof{figure}{#3}\end{center}}
@@ -22,15 +23,22 @@
 \begin{document}
 \includegraphics[width=.46\linewidth]{figures/polimi_logo.pdf}\par
 \vspace{9mm}
-{\color{teal}\scshape HedgingLab \quad\textperiodcentered\quad Computational Finance}\par
+{\color{teal}\scshape Computational Finance}\par
 \vspace{2mm}
 {\LARGE\bfseries\color{navy} Pricing and Hedging an Asian Brent Collar\par}
 \vspace{3mm}
-{\color{muted} In-sample report\hfill 6 January 2020--26 February 2021\par}
+{\small\color{muted} Matteo Capoferri \enspace\textperiodcentered\enspace Riccardo Cataldi
+\enspace\textperiodcentered\enspace Stefano De Amici \enspace\textperiodcentered\enspace Andrea Rivadossi
+\enspace\textperiodcentered\enspace Chiara Rosati\par}
 {\color{teal}\rule{\linewidth}{.65pt}}
+\begin{center}
+\begin{minipage}{.88\linewidth}
+\centering
+{\large\bfseries\color{navy} Abstract\par}
 \vspace{2mm}
-\textbf{Overview.} We price a zero-cost Asian collar on two Brent futures using moment matching under correlated GBMs. Our liquidity-aware hedge uses listed options to cover put and call vegas separately and the May future to offset residual May delta. The strategy also uses quote history when increasing exposure and allows reductions at an available quote side. The selected strategy achieves a mean squared daily P\&L of 422.747 million USD$^2$ over 297 sessions. We compare trading rules and quantify how missing option settlements affect the score.
-\vspace{2mm}
+We price and hedge a zero-cost Asian collar on two Brent futures. We calibrate implied volatility smiles from listed option quotes, use moment matching to value the collar under correlated geometric Brownian motions, and check the approximation with Monte Carlo. The daily hedge uses listed options to cover vega and the May future to offset its residual delta. The liquidity-aware trading rule accounts for quote availability when increasing exposure and allows reductions at an observed bid or ask. Over 297 sessions, the strategy achieves a mean squared daily P\&L of 422.747 million USD$^2$. We also measure how the score changes when missing option settlements are estimated.
+\end{minipage}
+\end{center}
 \tableofcontents
 \clearpage
 \section{The Asian Brent Collar}
