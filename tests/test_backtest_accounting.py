@@ -76,6 +76,49 @@ class BacktestAccountingTests(unittest.TestCase):
         self.assertEqual(result.future_orders_blocked.iloc[1], 1)
         self.assertEqual(result.target_second.iloc[1], 0)
 
+    def test_weekly_front_hedge_holds_between_sessions_and_liquidates(self):
+        # The second week's first available session is Tuesday.
+        dates = pd.to_datetime(["2021-01-04", "2021-01-05", "2021-01-12", "2021-01-13", "2021-01-14"])
+        contracts = ("COJ21", "COK21")
+        spot = pd.DataFrame(dict(settlement=60., bid=59.9, ask=60.1),
+                            index=pd.MultiIndex.from_product([dates, contracts]))
+        quotes = pd.DataFrame(columns=["date", "option_ticker"])
+        front_deltas = [-.002, -.006, .004, .003, 0.]
+        legs = [dict(put=dict(value=0., deltas=np.array([delta, -.001]), vegas=np.zeros(2), strike=None),
+                     call=dict(value=0., deltas=np.zeros(2), vegas=np.zeros(2), strike=None))
+                for delta in front_deltas]
+        with patch("backtest.operational.collar_leg_sensitivities", side_effect=legs):
+            result = run_pchip(dates, dict(contracts=contracts, correlation=.8), spot, {}, quotes,
+                               weekly_front_hedge=True)
+        np.testing.assert_array_equal(result.front, [2, 2, -4, -4, 0])
+        np.testing.assert_array_equal(result.second, [1, 1, 1, 1, 0])
+        np.testing.assert_array_equal(result.front_futures_turnover, [2, 0, 6, 0, 4])
+        np.testing.assert_allclose(result.delta_front_after_futures_bbl, [0., -4000., 0., -1000., 0.])
+        self.assertAlmostEqual(result.front_futures_execution_pnl.sum(), -1200.)
+        self.assertLess(result.accounting_error.abs().max(), 1e-6)
+
+    def test_weekly_two_future_trigger_uses_only_previous_residuals(self):
+        dates = pd.to_datetime(["2021-01-04", "2021-01-05", "2021-01-06", "2021-01-07",
+                                "2021-01-11", "2021-01-12"])
+        contracts = ("COJ21", "COK21")
+        spot = pd.DataFrame(dict(settlement=60., bid=59.9, ask=60.1),
+                            index=pd.MultiIndex.from_product([dates, contracts]))
+        quotes = pd.DataFrame(columns=["date", "option_ticker"])
+        deltas = [(-.002, -.003), (-.003, -.003), (-.016, -.005), (-.016, -.006), (-.006, -.007), (0., 0.)]
+        legs = [dict(put=dict(value=0., deltas=np.array(pair), vegas=np.zeros(2), strike=None),
+                     call=dict(value=0., deltas=np.zeros(2), vegas=np.zeros(2), strike=None))
+                for pair in deltas]
+        with patch("backtest.operational.collar_leg_sensitivities", side_effect=legs):
+            result = run_pchip(dates, dict(contracts=contracts, correlation=.8), spot, {}, quotes,
+                               weekly_futures_hedge=True, weekly_delta_multiple=3.)
+        self.assertEqual(result.futures_rebalance_reason.tolist(),
+                         ["weekly", "none", "extra", "none", "weekly", "liquidation"])
+        np.testing.assert_array_equal(result.front, [2, 2, 16, 16, 6, 0])
+        np.testing.assert_array_equal(result.second, [3, 3, 5, 5, 7, 0])
+        self.assertAlmostEqual(result.extra_hedge_threshold_bbl.iloc[2], 3. * (np.hypot(2000., 3000.) + 1000.) / 2.)
+        self.assertGreater(result.delta_norm_before_trade_bbl.iloc[2], result.extra_hedge_threshold_bbl.iloc[2])
+        self.assertLess(result.accounting_error.abs().max(), 1e-6)
+
     def test_terminal_payoff_is_counted_once_as_derivative_value(self):
         result = self.run_scenario([(0, 0), (3, 0)], [60, 60])
         self.assertEqual(result["cash"].iloc[-1], 0)

@@ -23,7 +23,8 @@ def run_pchip(dates, arguments, spot, smiles, quotes, *, sofr=None, payment_date
               barrels=1_000_000, lot_size=1_000, marking_quotes=None,
               calibration_quotes=None, final_futures=None,
               event_cash_index=None, last_trade_dates=None,
-              liquidate=True, liquidity_aware=False, audit_marks=False):
+              liquidate=True, liquidity_aware=False, audit_marks=False, weekly_front_hedge=False,
+              weekly_futures_hedge=False, weekly_delta_multiple=None):
     """Replay the collar hedge one ICE session at a time.
 
     Inputs: ordered session dates; collar settings (strikes, contracts and
@@ -31,7 +32,10 @@ def run_pchip(dates, arguments, spot, smiles, quotes, *, sofr=None, payment_date
     The raw quote and calibration tables can be supplied separately. Optional
     SOFR and clearing inputs determine cash accrual and futures settlement.
     Positions are sized in lots. The liquidity and audit flags enable the
-    corresponding order rules and mark diagnostics.
+    corresponding order rules and mark diagnostics. The optional weekly
+    front hedge rebalances on the first replay session of each week. The
+    weekly futures hedge covers both contracts on that schedule and can
+    also rebalance at a multiple of the past mean pre-trade delta norm.
 
     Returns a DataFrame indexed by session with targets, executed holdings,
     clearing events, cash flows, daily hedge P&L and reconciliation errors.
@@ -50,6 +54,15 @@ def run_pchip(dates, arguments, spot, smiles, quotes, *, sofr=None, payment_date
         raise ValueError("Funding dates and payment date must cover the backtest")
     contracts = arguments["contracts"]
     front, second = contracts
+    front_expiry = last_trade_dates.get(front)
+    if weekly_front_hedge and weekly_futures_hedge:
+        raise ValueError("Choose one weekly futures policy")
+    if weekly_delta_multiple is not None and (
+            not weekly_futures_hedge or not np.isfinite(weekly_delta_multiple) or weekly_delta_multiple <= 0):
+        raise ValueError("A positive delta multiple requires the weekly futures hedge")
+    weekly_sessions = (set(dates[~dates.to_period("W-SUN").duplicated()])
+                       if weekly_front_hedge or weekly_futures_hedge else set())
+    prior_delta_sum, prior_delta_count = 0., 0
     names = OPTION_LEGS
     chosen = dict.fromkeys(names)
     held = dict.fromkeys(names)
@@ -338,8 +351,8 @@ def run_pchip(dates, arguments, spot, smiles, quotes, *, sofr=None, payment_date
                                                               * beta / (lot_size * vega)))
                     except UnsupportedSettlement:
                         pass
-        # 6. Hedge the second delta using the options actually held.
-        option_delta = 0.
+        # 6. Measure residual deltas from the options actually held after fills.
+        option_delta = np.zeros(2)
         delta_supported = True
         for name, ticker in held.items():
             if ticker is None:
@@ -353,14 +366,49 @@ def run_pchip(dates, arguments, spot, smiles, quotes, *, sofr=None, payment_date
             if weights is None or ticker not in greeks or not np.isfinite(greeks[ticker][0]):
                 delta_supported = False
                 continue
-            option_delta += quantity[name] * lot_size * greeks[ticker][0] * weights[1]
-        target_second = 0
-        if not terminal:
-            target_second = (target_futures(barrels * deltas[1] + option_delta, 1, lot_size)
-                             if delta_supported else old_futures[second])
+            option_delta += quantity[name] * lot_size * greeks[ticker][0] * np.asarray(weights)
+        delta_before_futures = barrels * deltas + option_delta
+        net_delta_before_trade = delta_before_futures + lot_size * np.array([futures[front], futures[second]])
+        delta_norm = float(np.hypot(*net_delta_before_trade)) if delta_supported else np.nan
+        delta_threshold = np.nan
+        rebalance_reason = "none"
+        if weekly_futures_hedge:
+            if weekly_delta_multiple is not None and prior_delta_count:
+                delta_threshold = weekly_delta_multiple * prior_delta_sum / prior_delta_count
+            if terminal:
+                rebalance_reason = "liquidation"
+            elif delta_supported:
+                if today in weekly_sessions:
+                    rebalance_reason = "weekly"
+                elif delta_norm > delta_threshold:
+                    rebalance_reason = "extra"
+            # Use past sessions only when deciding whether today's residual is unusual.
+            if delta_supported:
+                prior_delta_sum += delta_norm
+                prior_delta_count += 1
+            future_targets = {}
+            for ticker, delta in zip(contracts, delta_before_futures):
+                expiry = last_trade_dates.get(ticker)
+                target = futures[ticker]
+                if terminal or (expiry is not None and today >= expiry):
+                    target = 0
+                elif rebalance_reason in ("weekly", "extra"):
+                    target = target_futures(delta, 1, lot_size)
+                future_targets[ticker] = target
+        else:
+            target_front = 0
+            if weekly_front_hedge and not terminal and (front_expiry is None or today < front_expiry):
+                target_front = futures[front]
+                if today in weekly_sessions and delta_supported:
+                    target_front = target_futures(delta_before_futures[0], 1, lot_size)
+            target_second = 0
+            if not terminal:
+                target_second = (target_futures(delta_before_futures[1], 1, lot_size)
+                                 if delta_supported else old_futures[second])
+            future_targets = {front: target_front, second: target_second}
 
         future_cost, future_turnover = 0., 0
-        future_targets = {front: 0, second: target_second}
+        front_cost, front_turnover, second_turnover = 0., 0, 0
         # Other futures can only enter inventory through option exercise and only trade to zero.
         for ticker in sorted(futures.keys() | future_targets.keys()):
             prior = futures.get(ticker, 0)
@@ -370,7 +418,12 @@ def run_pchip(dates, arguments, spot, smiles, quotes, *, sofr=None, payment_date
             price, bid, ask = market(ticker)
             futures[ticker], cost = rebalance_future(prior, target, bid, ask, price, lot_size)
             future_cost += cost
-            future_turnover += abs(futures[ticker] - prior)
+            turnover = abs(futures[ticker] - prior)
+            future_turnover += turnover
+            if ticker == front:
+                front_cost, front_turnover = cost, turnover
+            elif ticker == second:
+                second_turnover = turnover
         for ticker, q in delivery_positions.items():
             futures[ticker] = futures.get(ticker, 0) + q
 
@@ -411,8 +464,17 @@ def run_pchip(dates, arguments, spot, smiles, quotes, *, sofr=None, payment_date
             futures_positions=str(carrying), open_options=sum(t is not None for t in held.values()),
             clearing_events=str(today_events), future_orders_blocked=sum(
                 futures.get(c, 0)-delivery_positions.get(c, 0) != future_targets[c] for c in contracts),
-            target_front=0, target_second=target_second,
+            target_front=future_targets[front], target_second=future_targets[second],
             delta_front=float(deltas[0]), delta_second=float(deltas[1]),
+            delta_front_before_futures_bbl=float(delta_before_futures[0]) if delta_supported else np.nan,
+            delta_front_after_futures_bbl=(float(delta_before_futures[0] + futures[front] * lot_size)
+                                          if delta_supported else np.nan),
+            delta_second_before_futures_bbl=float(delta_before_futures[1]) if delta_supported else np.nan,
+            delta_second_after_futures_bbl=(float(delta_before_futures[1] + futures[second] * lot_size)
+                                           if delta_supported else np.nan),
+            futures_rebalance_reason=rebalance_reason, delta_norm_before_trade_bbl=delta_norm,
+            extra_hedge_threshold_bbl=delta_threshold, second_futures_turnover=second_turnover,
+            front_futures_turnover=front_turnover, front_futures_execution_pnl=front_cost,
             vega_front=float(vegas[0]), vega_second=float(vegas[1]), rho=settings["correlation"],
             discount_factor=settings.get("DF", 1.0)))
         for ticker in carrying:

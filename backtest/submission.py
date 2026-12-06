@@ -127,7 +127,8 @@ def summarize(configuration, config, settings, daily, liquidity_aware, *, mark_a
     return report
 
 
-def output_directory(configuration, liquidity_aware, mark_audit, pricing="mm", smile_extrapolation="flat"):
+def output_directory(configuration, liquidity_aware, mark_audit, pricing="mm", smile_extrapolation="flat",
+                     *, weekly_front_hedge=False):
     if liquidity_aware:
         name = "liquidity_aware"
     elif mark_audit:
@@ -139,6 +140,8 @@ def output_directory(configuration, liquidity_aware, mark_audit, pricing="mm", s
                 "liquidity_aware": "monte_carlo_liquidity_aware"}[name]
     if smile_extrapolation == "pchip":
         name += "_pchip_tails"
+    if weekly_front_hedge:
+        name += "_weekly_front_hedge"
     return ROOT / "output" / (name if configuration == "train" else f"test_{name}")
 
 
@@ -157,6 +160,8 @@ def parse_arguments(argv=None):
     parser.add_argument("--mc-paths", type=int, default=DEFAULT_PATHS, help="Monte Carlo simulations per valuation")
     parser.add_argument("--mc-seed", type=int, default=DEFAULT_SEED, help="Monte Carlo random seed")
     parser.add_argument("--liquidity-aware", action="store_true", help="Use liquidity-aware option orders")
+    parser.add_argument("--weekly-front-hedge", action="store_true",
+                        help="Hedge residual front-future delta on the first session of each week")
     parser.add_argument("--mark-audit", action="store_true",
                         help="Stress theoretical marks at fixed fills (included with --liquidity-aware)")
     parser.add_argument("--verify-benchmark", action="store_true", help="Check the audited training score")
@@ -170,9 +175,10 @@ def parse_arguments(argv=None):
         train_parquets = {(directory / TRAIN_QUOTES).resolve() for directory in (ROOT, ROOT.parent)}
         if config.parquet.resolve() in train_parquets:
             parser.error("Test requires a separate Parquet file")
-    if args.verify_benchmark and (args.config != "train" or args.liquidity_aware or args.pricing != "mm"
+    if args.verify_benchmark and (args.config != "train" or args.liquidity_aware or args.weekly_front_hedge
+                                  or args.pricing != "mm"
                                   or args.smile_extrapolation != "flat"):
-        parser.error("--verify-benchmark requires training with moment matching, flat tails and PCHIP Normal")
+        parser.error("--verify-benchmark requires the unmodified PCHIP Normal training strategy")
     if args.pricing == "monte-carlo" and (args.mc_paths < 1 or args.mc_seed < 0):
         parser.error("Monte Carlo requires a positive path count and a non-negative seed")
     return parser, args, config
@@ -181,6 +187,7 @@ def parse_arguments(argv=None):
 def verify_training_score(args, config, mse):
     standard_training = (config == TRAIN and args.pricing == "mm" and not args.liquidity_aware
                          and args.smile_extrapolation == "flat"
+                         and not args.weekly_front_hedge
                          and not args.final_future_settlements)
     if (args.verify_benchmark or standard_training) and not isclose(mse, BENCHMARK_MSE, abs_tol=.01, rel_tol=0.):
         raise ValueError(f"Benchmark MSE differs: expected {BENCHMARK_MSE:.3f}, got {mse:.3f}")
