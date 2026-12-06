@@ -24,7 +24,8 @@ def run_pchip(dates, arguments, spot, smiles, quotes, *, sofr=None, payment_date
               calibration_quotes=None, final_futures=None,
               event_cash_index=None, last_trade_dates=None,
               liquidate=True, liquidity_aware=False, audit_marks=False, weekly_front_hedge=False,
-              weekly_futures_hedge=False, weekly_delta_multiple=None):
+              weekly_futures_hedge=False, weekly_delta_multiple=None, exit_exception=True,
+              collar_risk=None, option_sizer=None):
     """Replay the collar hedge one ICE session at a time.
 
     Inputs: ordered session dates; collar settings (strikes, contracts and
@@ -36,6 +37,9 @@ def run_pchip(dates, arguments, spot, smiles, quotes, *, sofr=None, payment_date
     front hedge rebalances on the first replay session of each week. The
     weekly futures hedge covers both contracts on that schedule and can
     also rebalance at a multiple of the past mean pre-trade delta norm.
+    The exit exception permits reductions on observed quotes outside the
+    entry filters. The optional research callbacks supply alternative collar
+    Greeks or adjust the option targets before orders are submitted.
 
     Returns a DataFrame indexed by session with targets, executed holdings,
     clearing events, cash flows, daily hedge P&L and reconciliation errors.
@@ -60,6 +64,7 @@ def run_pchip(dates, arguments, spot, smiles, quotes, *, sofr=None, payment_date
     if weekly_delta_multiple is not None and (
             not weekly_futures_hedge or not np.isfinite(weekly_delta_multiple) or weekly_delta_multiple <= 0):
         raise ValueError("A positive delta multiple requires the weekly futures hedge")
+    collar_risk = collar_leg_sensitivities if collar_risk is None else collar_risk
     weekly_sessions = (set(dates[~dates.to_period("W-SUN").duplicated()])
                        if weekly_front_hedge or weekly_futures_hedge else set())
     prior_delta_sum, prior_delta_count = 0., 0
@@ -99,7 +104,7 @@ def run_pchip(dates, arguments, spot, smiles, quotes, *, sofr=None, payment_date
         closing_futures = {}
 
         # 2. Signed put/call Greeks; their sum is the original collar.
-        legs = collar_leg_sensitivities(today, settings, spot, smiles)
+        legs = collar_risk(today, settings, spot, smiles)
         report["collar_smile_lookups"] = sum(
             leg.get(field) is not None for leg in legs.values() for field in ("strike", "strike_may"))
         report["collar_smile_outside_range"] = sum(
@@ -264,6 +269,16 @@ def run_pchip(dates, arguments, spot, smiles, quotes, *, sofr=None, payment_date
             option_turnover += abs(out - before)
             return out
 
+        sized_targets = {}
+        if option_sizer is not None and not terminal:
+            sized_targets = option_sizer(
+                today=today, contracts=contracts, spot=spot, smiles=smiles, settings=settings,
+                payment_date=payment_date, barrels=barrels, lot_size=lot_size,
+                value=value, deltas=deltas, target_vegas=target_vegas, option_betas=option_betas,
+                daily=daily_calibration, chosen=chosen, held=held, quantity=quantity,
+                marks=marks, live_mark=live_mark, futures=futures,
+            )
+
         for name in names:
             if liquidity_aware:
                 report[f"{name}_raw_reduction_lots"] = 0
@@ -283,6 +298,8 @@ def run_pchip(dates, arguments, spot, smiles, quotes, *, sofr=None, payment_date
                         wanted = 0
                     elif 0 < vega < np.inf:
                         wanted = round(-exposure / (lot_size * vega))
+                    if name in sized_targets:
+                        wanted = sized_targets[name]
                 except UnsupportedSettlement:
                     pass
             desired[name] = (ticker, wanted)
@@ -303,7 +320,7 @@ def run_pchip(dates, arguments, spot, smiles, quotes, *, sofr=None, payment_date
                 continue
             before = quantity[name]
             if option.date < today:
-                if liquidity_aware and held[name] == ticker and marks[ticker].quote_date == today:
+                if liquidity_aware and exit_exception and held[name] == ticker and marks[ticker].quote_date == today:
                     # The stale selection may identify the holding. Only today's raw side can trade it.
                     reduce_to = reduction_target(before, wanted)
                     price = marks[ticker].option_bid if before > 0 else marks[ticker].option_ask

@@ -11,7 +11,7 @@ DEFAULT_PATHS = 10_000
 DEFAULT_SEED = 42
 
 
-def _option_pricer(uses_front, front_market, second_market, scenarios, extrapolation):
+def _option_pricer(uses_front, front_market, second_market, scenarios, extrapolation, *, fixed_iv=False):
     """Return a pricer for a single option on the average of the remaining fixings.
 
     Inputs identify the future used at each fixing, both reference smiles and
@@ -22,6 +22,7 @@ def _option_pricer(uses_front, front_market, second_market, scenarios, extrapola
     times, fixing_shocks = scenarios
     ref_front, smile_front = front_market
     ref_second, smile_second = second_market
+    iv_reference = np.where(uses_front, ref_front, ref_second).mean() if fixed_iv else None
 
     def option_value(strike, is_put, front, second):
         forwards = np.where(uses_front, front, second)
@@ -29,7 +30,8 @@ def _option_pricer(uses_front, front_market, second_market, scenarios, extrapola
         if strike <= 0:
             return 0. if is_put else average_forward - strike
 
-        front_vol, second_vol = select_vols(strike, ref_front, ref_second, average_forward,
+        smile_forward = average_forward if iv_reference is None else iv_reference
+        front_vol, second_vol = select_vols(strike, ref_front, ref_second, smile_forward,
                                            smile_front, smile_second, extrapolation)
         # Select the volatility of the contract assigned to each fixing.
         volatility = np.where(uses_front, front_vol, second_vol)
@@ -68,7 +70,8 @@ def make_collar_pricer_mc(observed, uses_front, front_market, second_market, set
     call = (n_fixings * settings["Kc"] - fixed_sum) / remaining
     weight = settings["DF"] * remaining / n_fixings
     option_value = _option_pricer(uses_front, front_market, second_market, scenarios,
-                                  settings.get("smile_extrapolation", "flat"))
+                                  settings.get("smile_extrapolation", "flat"),
+                                  fixed_iv=settings.get("delta_convention") == "fixed-iv")
 
     def collar_value(front, second):
         return weight * (option_value(put, True, front, second) - option_value(call, False, front, second))

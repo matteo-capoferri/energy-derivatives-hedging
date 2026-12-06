@@ -1,8 +1,8 @@
 """Inputs, score verification and exports for the Brent collar backtest."""
 
-from argparse import ArgumentParser
+from argparse import ArgumentParser, BooleanOptionalAction
 import json
-from math import isclose
+from math import isclose, isfinite
 from pathlib import Path
 
 import numpy as np
@@ -15,24 +15,30 @@ from preprocessing.build_calendar import build_calendar, fixing_schedule, ice_se
 from preprocessing.market_data import load_market_data
 from pricing.calculate_collar_strike_mm import calculate_collar_strike_mm
 from pricing.monte_carlo import DEFAULT_PATHS, DEFAULT_SEED, calculate_collar_strike_mc
-from reporting.score import scores
-
-from .option_liquidity import QUOTE_LOOKBACK
+from reporting.replay import summarize as summarize
 
 
-SOURCE_COMMIT = "c23884c502d7ee558b8b136a13aad366b7d1ec15"
 # Training reference for 19 COJ21 fixings and the final COK21 fixing.
 BENCHMARK_MSE = 424123887.0354527
+STRATEGIES = {
+    "report": (True, "fixed-iv", "weekly-threshold"),
+    "benchmark": (False, "sticky-moneyness", "daily-may"),
+    "weekly": (True, "fixed-iv", "weekly"),
+    "matched-normal": (False, "fixed-iv", "weekly-threshold"),
+    "legacy-liquidity": (True, "sticky-moneyness", "daily-may"),
+    "nig": (False, "sticky-moneyness", "daily-may"),
+    "scenario": (False, "sticky-moneyness", "daily-may"),
+}
 
 
 def load_market(config, *, pricing="mm", mc_paths=DEFAULT_PATHS, mc_seed=DEFAULT_SEED,
-                smile_extrapolation="flat"):
+                smile_extrapolation="flat", flat_strike=False):
     """Load a configured replay window and solve for the initial put strike.
 
     Inputs: a configuration with dates, contracts and file paths, a pricing
     method, and the Monte Carlo path count and seed when that method is used.
-    Returns (sessions, collar settings, market data, smiles). Settings include
-    the fixing schedule and the zero-cost put strike used by the replay.
+    Returns (sessions, collar settings, market data, smiles). With flat_strike,
+    calibrate the put under flat tails and use the selected tails thereafter.
     """
     inputs = {"--parquet": config.parquet, "--excel": config.excel, "--sofr": config.sofr}
     missing = [name for name, path in inputs.items() if path is None or not path.is_file()]
@@ -64,11 +70,12 @@ def load_market(config, *, pricing="mm", mc_paths=DEFAULT_PATHS, mc_seed=DEFAULT
     forwards = [market.spot.at[(issue, ticker), "settlement"] for ticker in contracts]
     rho = estimate_rho(issue, market.spot, contracts)
     strike_args = (*forwards, smiles, issue, contracts, future, steps, config.call_strike)
+    strike_tails = "flat" if flat_strike else smile_extrapolation
     if pricing == "monte-carlo":
         strike = calculate_collar_strike_mc(*strike_args, correlation=rho, n_paths=mc_paths, seed=mc_seed,
-                                           extrapolation=smile_extrapolation)
+                                           extrapolation=strike_tails)
     elif pricing == "mm":
-        strike = calculate_collar_strike_mm(*strike_args, correlation=rho, extrapolation=smile_extrapolation)
+        strike = calculate_collar_strike_mm(*strike_args, correlation=rho, extrapolation=strike_tails)
     else:
         raise ValueError(f"Unknown pricing method: {pricing}")
     settings = dict(Kp=strike, Kc=config.call_strike, contracts=contracts, schedule=schedule,
@@ -78,53 +85,18 @@ def load_market(config, *, pricing="mm", mc_paths=DEFAULT_PATHS, mc_seed=DEFAULT
     return dates, settings, market, smiles
 
 
-def summarize(configuration, config, settings, daily, liquidity_aware, *, mark_audit=None, smile_audit=None):
-    """Summarize the daily ledger as a JSON-ready score and diagnostics record.
+def research_hedges(args, market, dates):
+    """Return the optional collar-risk and option-sizing callbacks."""
+    if args.strategy == "nig":
+        from experiments.nig import NIGHedge, Settings
 
-    Inputs are the run configuration, collar settings, ledger and optional
-    mark audit results. Returns a dictionary of P&L metrics, costs, terminal
-    inventory and any enabled liquidity or pricing diagnostics.
-    """
-    first, last = daily.iloc[0], daily.iloc[-1]
-    schedule = settings["schedule"]
-    roll_date = schedule.loc[schedule.future_ticker.eq(config.contracts[1]), "date"].iloc[0]
-    report = dict(
-        configuration=configuration, mode="normal", commit=SOURCE_COMMIT,
-        Kp=settings["Kp"], Kc=settings["Kc"], roll=schedule.future_ticker.value_counts().to_dict(),
-        roll_date=str(roll_date.date()),
-        first=str(daily.index[0].date()), last=str(daily.index[-1].date()),
-        notional=config.notional, lot=config.lot_size,
-        costs=float(-daily.execution_pnl.sum() - daily.option_execution_pnl.sum()),
-        expiry_sessions=int(daily.clearing_events.ne("[]").sum()),
-        terminal_positions=last.futures_positions, model_marks=int(daily.model_option_marks.sum()),
-        modeled_sessions=int(daily.model_option_marks.gt(0).sum()),
-        overlapping_strikes=bool(settings["Kp"] > settings["Kc"]),
-        terminal_open_options=int(last.open_options),
-        fully_closed=bool(last.futures_positions == "{}" and not last.open_options),
-        max_accounting_error=float(daily.accounting_error.abs().max()), **scores(daily.hedged_pnl),
-    )
-    report["inception_prices_per_barrel"] = dict(long_put=float(first.collar_put_per_barrel),
-                                                 short_call=float(first.collar_short_call_per_barrel),
-                                                 net=float(first.collar_value_per_barrel))
-    report["collar_smile"] = dict(
-        tail_rule=settings["smile_extrapolation"], lookups=int(daily.collar_smile_lookups.sum()),
-        outside_range=int(daily.collar_smile_outside_range.sum()),
-        previous_smile=int(daily.collar_smile_prior_date.sum()), edge_validation=smile_audit,
-    )
-    report["option_mark_coverage"] = dict(observed=int(daily.market_option_marks.sum()),
-                                         model_outside_peer_range=int(daily.model_option_marks_outside_range.sum()))
-    if mark_audit is not None:
-        report["mark_audit"] = mark_audit
-    if settings.get("pricing_method") == "monte-carlo":
-        report["pricing"] = dict(method="monte-carlo", paths=settings["mc_paths"], seed=settings["mc_seed"])
-    if liquidity_aware:
-        reductions = daily.filter(regex="_raw_reduction_lots$").sum(axis=1)
-        limits = daily.filter(regex="_liquidity_limited_lots$").sum(axis=1)
-        report["liquidity_aware"] = dict(lookback_sessions=QUOTE_LOOKBACK,
-                                         raw_reduction_sessions=int(reductions.gt(0).sum()),
-                                         raw_reduction_lots=int(reductions.sum()),
-                                         size_limited_sessions=int(limits.gt(0).sum()))
-    return report
+        model = Settings(paths=args.nig_paths, seed=args.nig_seed)
+        return NIGHedge(market.calibration_quotes, model), None
+    if args.strategy == "scenario":
+        from experiments.scenario import ScenarioHedge, Settings
+
+        return None, ScenarioHedge(dates, Settings(penalty=args.scenario_penalty))
+    return None, None
 
 
 def output_directory(configuration, liquidity_aware, mark_audit, pricing="mm", smile_extrapolation="flat",
@@ -145,29 +117,122 @@ def output_directory(configuration, liquidity_aware, mark_audit, pricing="mm", s
     return ROOT / "output" / (name if configuration == "train" else f"test_{name}")
 
 
+def run_output_directory(args):
+    """Preserve historical output paths and give each report variant its own directory."""
+    defaults = STRATEGIES[args.strategy]
+    legacy = (args.strategy in ("benchmark", "legacy-liquidity") and
+              args.liquidity_aware == defaults[0] and args.delta_convention == defaults[1] and
+              args.futures_policy in ("daily-may", "weekly-april") and
+              args.exit_exception and not args.flat_strike and not args.pricing_audit)
+    if legacy:
+        return output_directory(args.config, args.liquidity_aware, args.mark_audit,
+                                args.pricing, args.smile_extrapolation,
+                                weekly_front_hedge=args.futures_policy == "weekly-april")
+
+    suffixes = (
+        ("liquidity_aware" if args.liquidity_aware else "normal", args.liquidity_aware != defaults[0]),
+        (args.delta_convention, args.delta_convention != defaults[1]),
+        (args.futures_policy, args.futures_policy != defaults[2]),
+        (f"threshold_{args.extra_delta_multiple}", args.extra_delta_multiple not in (None, 3.)),
+        (f"mc_{args.mc_paths}_{args.mc_seed}", args.pricing == "monte-carlo"),
+        ("cubic", args.smile_extrapolation == "pchip"),
+        ("flat_strike", args.flat_strike),
+        ("common_marks", args.common_flat_marks),
+        ("no_exit_exception", not args.exit_exception),
+        (f"{args.nig_paths}_{args.nig_seed}", args.strategy == "nig"),
+        (f"penalty_{args.scenario_penalty}", args.strategy == "scenario"),
+        ("mark_audit", args.mark_audit),
+        ("pricing_audit", args.pricing_audit),
+    )
+    tags = [f"test_{args.strategy}" if args.config == "test" else args.strategy]
+    tags.extend(name for name, enabled in suffixes if enabled)
+    return ROOT / "output" / "_".join(tags)
+
+
 def parse_arguments(argv=None):
     """Validate CLI arguments and resolve the training or reserved test inputs.
 
     Accepts an explicit argument list or reads the command line when omitted.
     Returns the parser, parsed options and resolved backtest configuration.
     """
-    parser = ArgumentParser(description="Run the Brent collar backtest and export the daily ledger.")
+    parser = ArgumentParser(
+        description="Run the Brent collar backtest. Default: the liquidity-aware report strategy.",
+        epilog=("Strategies: report (weekly + threshold), benchmark (historical Normal), "
+                "weekly (report hedge without the threshold), matched-normal (Normal options with "
+                "the report futures schedule), legacy-liquidity, nig and scenario (research variants)."),
+    )
     add_data_args(parser)
+    parser.add_argument("--strategy", choices=STRATEGIES, help="Hedge preset (default: report)")
     parser.add_argument("--pricing", choices=("mm", "monte-carlo"), default="mm",
                         help="Collar pricing and sensitivities (default: mm)")
     parser.add_argument("--smile-extrapolation", choices=("flat", "pchip"), default="flat",
                         help="Collar smile tail rule: flat or bounded PCHIP (default: flat)")
     parser.add_argument("--mc-paths", type=int, default=DEFAULT_PATHS, help="Monte Carlo simulations per valuation")
     parser.add_argument("--mc-seed", type=int, default=DEFAULT_SEED, help="Monte Carlo random seed")
-    parser.add_argument("--liquidity-aware", action="store_true", help="Use liquidity-aware option orders")
-    parser.add_argument("--weekly-front-hedge", action="store_true",
-                        help="Hedge residual front-future delta on the first session of each week")
-    parser.add_argument("--mark-audit", action="store_true",
-                        help="Stress theoretical marks at fixed fills (included with --liquidity-aware)")
+    parser.add_argument("--delta-convention", choices=("fixed-iv", "sticky-moneyness"),
+                        help="Override the collar delta convention of the preset")
+    futures = parser.add_mutually_exclusive_group()
+    futures.add_argument("--futures-policy", choices=("daily-may", "weekly-april", "weekly", "weekly-threshold"),
+                         help="Override the preset's futures rebalance policy")
+    futures.add_argument("--weekly-front-hedge", action="store_const", const="weekly-april", dest="futures_policy",
+                         help="Legacy shortcut: weekly front futures and daily second futures")
+    parser.add_argument("--extra-delta-multiple", type=float, help="Threshold multiple (default: 3)")
+    parser.add_argument("--liquidity-aware", action=BooleanOptionalAction,
+                        help="Override option selection; by itself selects the legacy liquidity-aware replay")
+    parser.add_argument("--exit-exception", action=BooleanOptionalAction, default=True,
+                        help="Allow reductions on current quotes that fail entry filters (default: enabled)")
+    parser.add_argument("--flat-strike", action="store_true",
+                        help="Keep the put strike calibrated with flat tails when using cubic tails")
+    parser.add_argument("--common-flat-marks", action="store_true",
+                        help="Also score the cubic hedge at flat-tail OTC marks (requires --flat-strike)")
+    parser.add_argument("--mark-audit", action=BooleanOptionalAction,
+                        help="Stress theoretical option marks at fixed fills, as in section 7")
+    parser.add_argument("--pricing-audit", action="store_true",
+                        help="Validate moment matching at common strikes against high-precision Monte Carlo")
+    parser.add_argument("--nig-paths", type=int, default=32768, help="Simulation paths for NIG")
+    parser.add_argument("--nig-seed", type=int, default=42, help="Random seed for NIG")
+    parser.add_argument("--scenario-penalty", type=float, default=1.,
+                        help="Penalty on deviations from the Greek targets in the scenario experiment")
     parser.add_argument("--verify-benchmark", action="store_true", help="Check the audited training score")
     parser.add_argument("--final-future-settlements", type=Path, help="Official ICE cash-index CSV")
     parser.add_argument("--output-dir", type=Path)
     args = parser.parse_args(argv)
+    if args.strategy is None:
+        if args.liquidity_aware:
+            args.strategy = "legacy-liquidity"
+        elif args.verify_benchmark or args.liquidity_aware is False or args.futures_policy == "weekly-april":
+            args.strategy = "benchmark"
+        else:
+            args.strategy = "report"
+    liquidity, delta, futures = STRATEGIES[args.strategy]
+    args.liquidity_aware = liquidity if args.liquidity_aware is None else args.liquidity_aware
+    args.delta_convention = args.delta_convention or delta
+    args.futures_policy = args.futures_policy or futures
+    if args.mark_audit is None:
+        args.mark_audit = args.strategy == "legacy-liquidity" and args.liquidity_aware
+    if args.futures_policy == "weekly-threshold":
+        multiple = 3. if args.extra_delta_multiple is None else args.extra_delta_multiple
+        if not isfinite(multiple) or multiple <= 0:
+            parser.error("--extra-delta-multiple must be positive and finite")
+        args.extra_delta_multiple = multiple
+    elif args.extra_delta_multiple is not None:
+        parser.error("--extra-delta-multiple requires the weekly-threshold futures policy")
+    if not args.exit_exception and not args.liquidity_aware:
+        parser.error("--no-exit-exception requires liquidity-aware option selection")
+    if args.flat_strike and args.smile_extrapolation != "pchip":
+        parser.error("--flat-strike requires --smile-extrapolation pchip")
+    if args.common_flat_marks and not args.flat_strike:
+        parser.error("--common-flat-marks requires --flat-strike")
+    if args.pricing_audit and args.pricing != "mm":
+        parser.error("--pricing-audit uses the moment-matching contract as its reference")
+    if args.strategy in ("nig", "scenario") and args.pricing != "mm":
+        parser.error("The research hedge variants use moment-matching collar marks")
+    if args.strategy == "scenario" and (args.futures_policy != "daily-may" or args.liquidity_aware):
+        parser.error("Scenario sizing uses Normal option execution and the daily second-future policy")
+    if args.strategy == "scenario" and (not isfinite(args.scenario_penalty) or args.scenario_penalty <= 0):
+        parser.error("--scenario-penalty must be positive and finite")
+    if args.strategy == "nig" and (args.nig_paths < 4 or args.nig_paths % 2 or args.nig_seed < 0):
+        parser.error("NIG requires an even path count of at least four and a non-negative seed")
     config = selected_config(args)
     if args.config == "test":
         if args.parquet is None or args.sofr is None or (args.excel is None and args.data_dir is None):
@@ -175,20 +240,22 @@ def parse_arguments(argv=None):
         train_parquets = {(directory / TRAIN_QUOTES).resolve() for directory in (ROOT, ROOT.parent)}
         if config.parquet.resolve() in train_parquets:
             parser.error("Test requires a separate Parquet file")
-    if args.verify_benchmark and (args.config != "train" or args.liquidity_aware or args.weekly_front_hedge
-                                  or args.pricing != "mm"
-                                  or args.smile_extrapolation != "flat"):
+    if args.verify_benchmark and (args.config != "train" or not is_benchmark(args)):
         parser.error("--verify-benchmark requires the unmodified PCHIP Normal training strategy")
     if args.pricing == "monte-carlo" and (args.mc_paths < 1 or args.mc_seed < 0):
         parser.error("Monte Carlo requires a positive path count and a non-negative seed")
     return parser, args, config
 
 
+def is_benchmark(args):
+    return (args.strategy == "benchmark" and not args.liquidity_aware and
+            args.pricing == "mm" and args.smile_extrapolation == "flat" and
+            args.delta_convention == "sticky-moneyness" and args.futures_policy == "daily-may" and
+            not args.final_future_settlements)
+
+
 def verify_training_score(args, config, mse):
-    standard_training = (config == TRAIN and args.pricing == "mm" and not args.liquidity_aware
-                         and args.smile_extrapolation == "flat"
-                         and not args.weekly_front_hedge
-                         and not args.final_future_settlements)
+    standard_training = config == TRAIN and is_benchmark(args)
     if (args.verify_benchmark or standard_training) and not isclose(mse, BENCHMARK_MSE, abs_tol=.01, rel_tol=0.):
         raise ValueError(f"Benchmark MSE differs: expected {BENCHMARK_MSE:.3f}, got {mse:.3f}")
 

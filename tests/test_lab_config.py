@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from backtest.submission import load_market
+from backtest.submission import is_benchmark, load_market, parse_arguments
 from config import TRAIN, TEST, add_data_args, selected_config
 from preprocessing.build_calendar import build_calendar, fixing_schedule, ice_sessions
 from preprocessing.sofr import prepare_sofr
@@ -15,6 +15,21 @@ from sensitivities.collar_leg_sensitivities import price_deltas_vegas
 
 
 class LabConfigTests(unittest.TestCase):
+    def test_report_and_legacy_strategies_resolve_to_distinct_cli_policies(self):
+        _, report, _ = parse_arguments([])
+        self.assertEqual((report.strategy, report.delta_convention, report.futures_policy),
+                         ("report", "fixed-iv", "weekly-threshold"))
+        self.assertTrue(report.liquidity_aware)
+        self.assertEqual(report.extra_delta_multiple, 3.)
+        _, weekly, _ = parse_arguments(["--strategy", "weekly"])
+        self.assertEqual(weekly.futures_policy, "weekly")
+        self.assertIsNone(weekly.extra_delta_multiple)
+        _, benchmark, _ = parse_arguments(["--verify-benchmark"])
+        self.assertTrue(is_benchmark(benchmark))
+        _, legacy, _ = parse_arguments(["--liquidity-aware"])
+        self.assertEqual((legacy.strategy, legacy.delta_convention, legacy.futures_policy),
+                         ("legacy-liquidity", "sticky-moneyness", "daily-may"))
+
     def test_only_final_fixing_uses_second_future_for_both_lab_contracts(self):
         for config, first, roll, last, count in [
             (TRAIN, "2021-02-01", "2021-02-26", "2021-02-26", 20),

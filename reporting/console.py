@@ -1,57 +1,68 @@
-"""Print the main backtest checks in reading order."""
+"""Print the selected strategy and the main results."""
 
 
-def print_inception(config, settings, dates, liquidity_aware):
-    """Print the pricing setup and the zero-cost strikes before the replay."""
-    method = "Monte Carlo" if settings.get("pricing_method") == "monte-carlo" else "Moment matching"
-    strategy = "Liquidity-aware" if liquidity_aware else "PCHIP Normal"
-    tails = "bounded cubic PCHIP" if settings["smile_extrapolation"] == "pchip" else "flat endpoints"
-    print("\n01  CONTRACT AND PRICING")
-    print(f"    Put strike {settings['Kp']:,.4f}  |  Call strike {settings['Kc']:,.4f} USD/bbl")
-    print(f"    {method}  |  {strategy}  |  Smile tails: {tails}")
-    print(f"    {' / '.join(config.contracts)}  |  {dates[0]:%Y-%m-%d} to {dates[-1]:%Y-%m-%d}  |  "
-          f"{len(dates):,} sessions", flush=True)
+def print_inception(config, settings, dates, args):
+    method = "Monte Carlo" if args.pricing == "monte-carlo" else "Moment matching"
+    selection = "liquidity-aware" if args.liquidity_aware else "Normal"
+    tails = "bounded cubic" if args.smile_extrapolation == "pchip" else "flat"
+    print(f"\n{args.strategy} | {method} | {selection} options | {tails} smile tails")
+    print(f"Collar delta: {args.delta_convention} | Futures: {args.futures_policy}")
+    if args.extra_delta_multiple is not None:
+        print(f"Threshold: {args.extra_delta_multiple:g} x mean past residual delta")
+    print(f"Put strike {settings['Kp']:,.4f} | Call strike {settings['Kc']:,.4f} USD/bbl")
+    print(f"{' / '.join(config.contracts)} | {dates[0]:%Y-%m-%d} to {dates[-1]:%Y-%m-%d}"
+          f" | {len(dates):,} sessions", flush=True)
 
 
 def print_results(report, output):
-    """Print smile validation, mark counts and P&L from the exported summary."""
     smile = report["collar_smile"]
-    marks = report["option_mark_coverage"]
-    issue = report["inception_prices_per_barrel"]
-    fixings = " | ".join(f"{ticker}: {count}" for ticker, count in report["roll"].items())
-    print(f"    Fixings  {fixings}  |  Roll date: {report['roll_date']}")
-    print(f"    Issue PV (USD/bbl)  Put {issue['long_put']:,.4f}  |  Short call {issue['short_call']:,.4f}"
-          f"  |  Net {issue['net']:+.6f}")
-    print("\n02  COLLAR VOLATILITY SMILES")
-    print(f"    Daily pricing outside observed strikes    {smile['outside_range']:,} / {smile['lookups']:,} lookups")
-    print(f"    Daily pricing with a previous smile      {smile['previous_smile']:,} lookups")
     audit = smile["edge_validation"]
-    print(f"    Withheld edge nodes                      {audit['observations']:,}")
+    observed = report["option_mark_coverage"]["observed"]
+    modeled = report["model_marks"]
+    fixings = " | ".join(f"{ticker}: {count}" for ticker, count in report["roll"].items())
+
+    print(f"\nMarket checks | Fixings: {fixings}")
+    print(f"  Collar IV outside the smile: {smile['outside_range']:,}/{smile['lookups']:,} lookups"
+          f" | Previous smile: {smile['previous_smile']:,}")
     if audit["observations"]:
-        print(f"    {'Tail rule':<20} {'MAE (IV pp)':>14} {'RMSE (IV pp)':>15}")
-        for key, label in (("flat", "Flat"), ("pchip", "Bounded PCHIP")):
-            print(f"    {label:<20} {audit[key]['mae_iv_points']:>14.3f} {audit[key]['rmse_iv_points']:>15.3f}")
+        print(f"  Held-out smile RMSE ({audit['observations']:,} nodes, IV points): "
+              f"flat {audit['flat']['rmse_iv_points']:.3f} | cubic {audit['pchip']['rmse_iv_points']:.3f}")
+    print(f"  Theoretical option marks: {modeled:,}/{observed + modeled:,}"
+          f" across {report['modeled_sessions']:,} sessions")
 
-    print("\n03  LISTED OPTION MARKS")
-    total = marks["observed"] + report["model_marks"]
-    print(f"    Observed settlements                     {marks['observed']:,} / {total:,} ticker-sessions")
-    print(f"    Theoretical Black-76 marks               {report['model_marks']:,} / {total:,} ticker-sessions")
-    print(f"    Sessions with a theoretical mark         {report['modeled_sessions']:,} / {report['n']:,}")
-    print(f"    Theoretical marks outside peer strikes   {marks['model_outside_peer_range']:,}")
+    print("\nHedge and P&L")
+    liquidity = report.get("liquidity_aware")
+    if liquidity:
+        print(f"  Exit exception: {liquidity['raw_reduction_trades']} reductions,"
+              f" {liquidity['raw_reduction_lots']:,} lots across {liquidity['raw_reduction_sessions']} sessions")
+    futures = report["futures_hedge"]
+    if futures["policy"] in ("weekly", "weekly-threshold"):
+        weekly, extra = futures["weekly"], futures["extra"]
+        print(f"  Futures fills: {weekly['sessions_traded']}/{weekly['signals']} weekly sessions"
+              f" | {extra['sessions_traded']} extra ({extra['front_lots']} front / {extra['second_lots']} second lots)")
+    if futures["residual_delta_rms_bbl"] is not None:
+        print(f"  RMS residual delta: {futures['residual_delta_rms_bbl']:,.1f} bbl")
+    if "research" in report:
+        reasons = report["research"]["reasons"]
+        accepted = reasons.get("accepted", reasons.get("scenarios", 0))
+        print(f"  Research hedge used: {accepted}/{sum(reasons.values())} evaluated sessions")
+    print(f"  Daily P&L MSE: {report['mse']:,.2f} USD^2 | After opening: {report['mse_after_open']:,.2f} USD^2")
+    print(f"  RMSE: {report['rmse']:,.2f} USD | Cumulative P&L: {report['cumulative']:,.2f} USD"
+          f" | Execution costs: {report['costs']:,.2f} USD")
+    inventory = "closed" if report["fully_closed"] else "open"
+    print(f"  Terminal inventory: {inventory} | Max accounting residual: {report['max_accounting_error']:.3g} USD")
+
+    if "common_flat_marks" in report:
+        print(f"  MSE at common flat-tail OTC marks: {report['common_flat_marks']['mse']:,.2f} USD^2")
     if "mark_audit" in report:
-        validation = report["mark_audit"]["observed_minus_model_usd_per_barrel"]
-        print("    Withheld settlements (Black-76 RMSE, USD/bbl)")
-        for key, label in (("inside_strike_range", "Inside peer strikes"), ("extrapolated", "Outside peer strikes")):
-            group = validation[key]
-            if group["n"]:
-                print(f"      {label:<24} {group['rmse']:>7.4f}  ({group['n']:,} observations)")
-
-    print("\n04  BACKTEST AND ACCOUNTING")
-    print(f"    Daily P&L RMSE                           {report['rmse']:>14,.2f} USD")
-    print(f"    Daily P&L MSE                            {report['mse']:>14,.2f} USD^2")
-    print(f"    Cumulative P&L                           {report['cumulative']:>14,.2f} USD")
-    print(f"    Execution costs                          {report['costs']:>14,.2f} USD")
-    print(f"    Terminal inventory                       {'Closed' if report['fully_closed'] else 'Open'}")
-    print(f"    Max accounting residual                  {report['max_accounting_error']:.3g} USD")
-    print(f"\n    Files: {output / 'submission.json'}")
-    print(f"           {output / 'submission_daily.csv'}", flush=True)
+        scenarios = report["mark_audit"]["fixed_book_scenarios"]
+        for label in ("p10", "p90"):
+            if label in scenarios:
+                print(f"  Theoretical mark stress {label.upper()}: {scenarios[label]['mse']:,.2f} USD^2")
+    if "pricing_audit" in report:
+        print("\nFixed-strike pricing check (USD/bbl)")
+        for row in report["pricing_audit"]["samples"]:
+            diff, half = row["difference"], row["halfwidth_95"]
+            print(f"  {row['date']} | Put {diff[0]:+.4f} +/- {half[0]:.4f}"
+                  f" | Call {diff[5]:+.4f} +/- {half[5]:.4f}")
+    print(f"\nResults: {output} (submission.json and submission_daily.csv)", flush=True)

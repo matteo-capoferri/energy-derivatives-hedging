@@ -90,7 +90,8 @@ def price_deltas_vegas(today, arguments, spot, smiles, bump=1e-4):
 
     Inputs are the valuation date, pricing settings and market histories.
     Returns (value, front delta, second delta, front vega, second vega).
-    Price bumps use sticky moneyness and vegas are per unit of decimal volatility.
+    Price bumps use the requested delta convention (sticky moneyness by
+    default). Vega is measured per unit of decimal volatility.
     """
     evaluate, _, _, _ = _valuation(today, arguments, spot, smiles, bump)
     return evaluate(arguments["Kp"])

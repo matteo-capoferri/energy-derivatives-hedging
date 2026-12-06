@@ -30,6 +30,8 @@ def make_collar_pricer_mm(observed_prices, uses_april, time_steps, april_market,
     extrapolation = pricing_arguments.get("smile_extrapolation", "flat")
     ref_april, smile_april = april_market
     ref_may, smile_may = may_market
+    iv_reference = (np.where(uses_april, ref_april, ref_may).mean()
+                    if pricing_arguments.get("delta_convention") == "fixed-iv" else None)
 
     # Two fixings share Brownian risk up to the earlier fixing time.
     fixing_times = np.cumsum(time_steps)
@@ -40,12 +42,13 @@ def make_collar_pricer_mm(observed_prices, uses_april, time_steps, april_market,
     def collar_value(april, may):
         forward_prices = np.where(uses_april, april, may)
         forward_avg = forward_prices.mean()
+        smile_forward = forward_avg if iv_reference is None else iv_reference
 
         def option_value(strike, kind):
             if strike <= 0:
                 return 0.0 if kind == "Put" else forward_avg - strike
             vol_april, vol_may = select_vols(
-                strike, ref_april, ref_may, forward_avg, smile_april, smile_may, extrapolation,
+                strike, ref_april, ref_may, smile_forward, smile_april, smile_may, extrapolation,
             )
             volatilities = np.where(uses_april, vol_april, vol_may)
             # Match the variance of the remaining average to a single lognormal price.

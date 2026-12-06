@@ -6,10 +6,33 @@ import pandas as pd
 from models.simulate_paths import prepare_brownians
 from pricing.make_collar_pricer_mm import make_collar_pricer_mm
 from pricing.monte_carlo import calculate_collar_strike_mc, make_collar_pricer_mc, prepare_scenarios
+from pricing.select_vols import select_vols
 from sensitivities.collar_leg_sensitivities import price_deltas_vegas
 
 
 class MonteCarloTests(unittest.TestCase):
+    def test_fixed_iv_price_bumps_leave_only_forward_risk_in_both_pricers(self):
+        dates = pd.to_datetime(["2020-01-06", "2021-02-25", "2021-02-26"])
+        day = dates[0]
+        contracts = ("A", "B")
+        spot = pd.DataFrame({"settlement": [60., 64.]}, index=pd.MultiIndex.from_product([[day], contracts]))
+        schedule = pd.DataFrame({"date": dates[1:], "future_ticker": contracts})
+        smile = {"K": [45., 80.], "IV": [.45, .2]}
+        smiles = {contract: {day: smile} for contract in contracts}
+        vols = select_vols(69., 60., 64., 62., smile, smile)
+        constant = {contract: {day: {"K": [1.], "IV": [vol]}} for contract, vol in zip(contracts, vols)}
+        args = dict(Kp=0., Kc=69., DF=1., contracts=contracts, schedule=schedule, correlation=.8,
+                    mc_paths=1000, mc_seed=42)
+        for pricing in ("mm", "monte-carlo"):
+            with self.subTest(pricing=pricing):
+                settings = dict(args, pricing_method=pricing)
+                sticky = price_deltas_vegas(day, settings, spot, smiles)
+                fixed = price_deltas_vegas(day, dict(settings, delta_convention="fixed-iv"), spot, smiles)
+                expected = price_deltas_vegas(day, settings, spot, constant)
+                np.testing.assert_allclose(fixed[:3], expected[:3], rtol=0, atol=1e-10)
+                np.testing.assert_array_equal([fixed[0], *fixed[3:]], [sticky[0], *sticky[3:]])
+                self.assertGreater(abs(fixed[1] - sticky[1]), .01)
+
     def test_seed_and_antithetic_pairs(self):
         steps = [0.2, 0.1]
         first = prepare_brownians(steps, 5, 0.8, 42)
