@@ -4,6 +4,7 @@ import pandas as pd
 
 from models.black76 import black_76
 from models.extract_smile import smile_nodes
+from pricing.select_vols import smile_vol
 
 
 def model_option_quote(today, option, daily_quotes, spot):
@@ -11,8 +12,8 @@ def model_option_quote(today, option, daily_quotes, spot):
 
     Inputs are the valuation date, option metadata, calibration quotes and
     futures settlements. The smile uses same-day quotes on the same future
-    and expiry, excluding the target ticker. Outside the strike range, use
-    the nearest endpoint volatility and flag extrapolation.
+    and expiry, excluding the target ticker. Interpolate with PCHIP inside
+    the strike range and hold the nearest endpoint volatility outside it.
 
     Returns a quote row with a modeled settlement and implied volatility.
     Its bid and ask are empty because the estimate is only a valuation input.
@@ -41,7 +42,7 @@ def model_option_quote(today, option, daily_quotes, spot):
     if len(smile) < 2:
         raise ValueError(f"{option['option_ticker']} al {today}: smile corrente insufficiente")
     strike = option['strike']
-    iv = float(np.interp(strike, smile.index, smile.values))
+    iv = smile_vol(strike, {"K": smile.index, "IV": smile.values})
     result = option.copy()
     result['date'] = today
     result['underlying_settlement'] = future

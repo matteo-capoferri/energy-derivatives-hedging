@@ -35,6 +35,16 @@ Total execution cost relative to settlement (USD) & 33,740\\
 MSE (million USD$^2$) & 423.74 & 422.75\\
 Cumulative P\&L (USD) & $-635,081$ & $-642,534$\\
 }
-\newcommand{\MarkAuditFinding}{%
-On the current tape the held-out RMSE is 0.0053 USD/bbl on 2,982 interior prices and 0.0890 USD/bbl on 538 exterior prices.
+\newcommand{\TailCoverageFinding}{%
+Of the 587 lookups outside the observed range, 391 are more than one adjacent strike gap beyond the nearest endpoint and reach the cubic rule's cap.
+}
+\newcommand{\MatchedTailsFinding}{%
+With the same put strike, cubic tails yield 434.55 million USD$^2$ using their own OTC marks. If both hedges are scored with the same flat-tail OTC marks, the cubic hedge scores 421.40 versus 422.75 million USD$^2$ for the flat-tail hedge. The ranking depends on how the OTC collar is marked.
+}
+\newcommand{\MarkAuditRows}{%
+Inside the peer range & 2,982 & 0.0045\\
+Outside the peer range & 538 & 0.0890\\
+}
+\newcommand{\MarkStressFinding}{%
+At the 90th percentile the shift is $+0.1192$ USD/bbl and the MSE rises from 422.75 to 601.42 million USD$^2$, an increase of 42.3\%.
 }

@@ -285,52 +285,35 @@ def ledger_figure(daily):
     save(fig, "05_ledger")
 
 
-def results_figure(benchmark, daily):
-    """Compare cumulative P&L and monthly contributions to total MSE on matching dates."""
-    fig, (pnl, squared) = plt.subplots(1, 2, figsize=(7.1, 3.05), layout="constrained")
-    setup_axis(pnl, "Cumulative P&L")
-    setup_axis(squared, "Monthly contribution to MSE")
-    colors = [GRAY, TEAL]
-    labels = ["PCHIP Normal", "Liquidity-aware"]
-    for frame, color, label in zip((benchmark, daily), colors, labels):
-        pnl.plot(frame.index, frame.hedged_pnl.cumsum() / 1000, lw=1.6, color=color, label=label)
-    dates_axis(pnl)
-    pnl.set(ylabel="Thousand USD")
-    pnl.legend(frameon=False, loc="best")
+def results_figure(daily):
+    """Plot the portfolio value and squared daily P&L of the selected strategy."""
+    fig, (value, squared) = plt.subplots(2, 1, figsize=(6.6, 3.75), sharex=True, layout="constrained")
+    setup_axis(value, "Portfolio value")
+    setup_axis(squared, "Squared daily P&L")
+    value.plot(daily.index, daily.portfolio_value / 1000, lw=1.45, color=TEAL)
+    value.set(ylabel="Thousand USD")
 
-    index = daily.index.to_period("M")
-    x = np.arange(index.nunique())
-    for offset, frame, color in zip((-.2, .2), (benchmark, daily), colors):
-        contributions = frame.hedged_pnl.pow(2).groupby(index).sum() / len(daily) / 1e6
-        squared.bar(x + offset, contributions, width=.38, color=color)
-    ticks = x[::3]
-    months = [f"{month.month:02d}/{month.year % 100:02d}" for month in index.unique()[::3]]
-    squared.set(xticks=ticks, xticklabels=months, ylabel="Million USD²")
+    days_squared = daily.hedged_pnl.pow(2) / 1e6
+    squared.vlines(daily.index, 0, days_squared, color=TEAL, lw=.9, alpha=.85)
+    squared.set_yscale("symlog", linthresh=1.)
+    squared.set_ylim(bottom=0.)
+    squared.set(ylabel="Million USD²")
+    squared.annotate("Opening session", (daily.index[0], days_squared.iloc[0]),
+                     xytext=(12, -6), textcoords="offset points", color=GRAY,
+                     arrowprops={"arrowstyle": "-", "color": GRAY, "lw": .8})
+    dates_axis(squared)
     save(fig, "06_results")
 
 
-def audit_figure(baseline, variant):
-    """Plot validation errors and stressed RMSE from the two audit summaries."""
-    fig, (marks, stress) = plt.subplots(1, 2, figsize=(7.1, 3.15), layout="constrained")
-    setup_axis(marks, "Leave-one-out mark errors")
-    errors = variant["mark_audit"]["observed_minus_model_usd_per_barrel"]
-    for i, data in enumerate(errors.values()):
-        marks.plot([data["p10"], data["p90"]], [i, i], color=TEAL, lw=4, solid_capstyle="round")
-        marks.scatter(data["median"], i, color=NAVY, s=44, zorder=3)
-    marks.axvline(0, color=GRAY, lw=.75, ls="--")
-    marks.set(yticks=[0, 1], yticklabels=[f"Inside range\n(n = {errors['inside_strike_range']['n']})",
-                                         f"Outside range\n(n = {errors['extrapolated']['n']})"],
-              xlim=(-.012, .134), ylim=(-.55, 1.62), xlabel="Settlement − model (USD/bbl)")
-
-    setup_axis(stress, "RMSE with fills held fixed")
-    for offset, summary, color, label in [(-.18, baseline, GRAY, "PCHIP Normal"),
-                                           (.18, variant, TEAL, "Liquidity-aware")]:
-        scenarios = summary["mark_audit"]["fixed_book_scenarios"]
-        values = [summary["rmse"], scenarios["p90"]["rmse"],
-                  max(v["rmse"] for k, v in scenarios.items() if k.startswith("alternating"))]
-        stress.bar(np.arange(3) + offset, np.array(values) / 1000, color=color, width=.34, label=label)
-    stress.set(xticks=[0, 1, 2], xticklabels=["Central", "P90", "Alternating"], ylabel="Thousand USD")
-    stress.legend(frameon=False, loc="upper left")
+def audit_figure(variant):
+    """Show how repricing only theoretical marks changes the liquidity-aware MSE."""
+    fig, stress = plt.subplots(figsize=(6.3, 2.45), layout="constrained")
+    scenarios = variant["mark_audit"]["fixed_book_scenarios"]
+    values = np.array([variant["mse"], scenarios["p10"]["mse"], scenarios["p90"]["mse"]]) / 1e6
+    setup_axis(stress, "MSE with trading decisions held fixed")
+    bars = stress.bar(["Replay marks", "P10 shift", "P90 shift"], values, color=[NAVY, TEAL, ORANGE], width=.48)
+    stress.bar_label(bars, fmt="%.2f", padding=4)
+    stress.set(ylim=(0, 1.16 * max(values)), ylabel="Million USD²")
     save(fig, "07_mark_audit")
 
 
@@ -409,8 +392,8 @@ def main():
     vanilla_validation_figure()
     liquidity_figure(benchmark, daily)
     ledger_figure(daily)
-    results_figure(benchmark, daily)
-    audit_figure(baseline, variant)
+    results_figure(daily)
+    audit_figure(variant)
     write_facts(baseline, benchmark, variant, daily, cubic, cubic_daily, monte_carlo)
 
 

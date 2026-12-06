@@ -2,6 +2,7 @@ import unittest
 
 import numpy as np
 import pandas as pd
+from scipy.interpolate import PchipInterpolator
 
 from backtest.option_marks import mark_option, model_option_quote, mark_diagnostics
 from models.black76 import black_76
@@ -64,6 +65,23 @@ class OptionMarkTests(unittest.TestCase):
         second = model_option_quote(self.today, wing, self.peers, moved)
         self.assertTrue(first.iv_extrapolated)
         self.assertGreater(second.settlement_price, first.settlement_price)
+
+    def test_curved_peer_smile_uses_pchip_inside_and_flat_tails(self):
+        strikes = [50., 60., 70.]
+        vols = [.2, .45, .35]
+        quotes = self.quotes.assign(settlement_price=[
+            black_76(60., strike, 90/365, vol, 'Call') for strike, vol in zip(strikes, vols)
+        ])
+        option = self.option.copy()
+        option['option_ticker'] = 'target'
+        spline = PchipInterpolator(strikes, vols)
+        for strike, expected, outside in ((55., float(spline(55.)), False),
+                                          (45., vols[0], True), (80., vols[-1], True)):
+            with self.subTest(strike=strike):
+                option['strike'] = strike
+                modeled = model_option_quote(self.today, option, quotes, self.spot)
+                self.assertAlmostEqual(modeled.mark_iv, expected)
+                self.assertEqual(modeled.iv_extrapolated, outside)
 
     def test_expiry_and_conflicting_current_quotes_fail(self):
         with self.assertRaisesRegex(ValueError, 'scadenza'):
