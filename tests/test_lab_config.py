@@ -18,7 +18,12 @@ class LabConfigTests(unittest.TestCase):
     def test_report_and_legacy_strategies_resolve_to_distinct_cli_policies(self):
         _, report, _ = parse_arguments([])
         self.assertEqual((report.strategy, report.delta_convention, report.futures_policy),
-                         ("report", "fixed-iv", "weekly-threshold"))
+                         ("staged-entry", "fixed-iv", "weekly-threshold"))
+        self.assertEqual(report.entry_sessions, 5)
+        self.assertTrue(report.reference_extra_schedule)
+        _, immediate, _ = parse_arguments(["--strategy", "report"])
+        self.assertEqual(immediate.entry_sessions, 1)
+        self.assertFalse(immediate.reference_extra_schedule)
         self.assertTrue(report.liquidity_aware)
         self.assertEqual(report.extra_delta_multiple, 3.)
         _, weekly, _ = parse_arguments(["--strategy", "weekly"])

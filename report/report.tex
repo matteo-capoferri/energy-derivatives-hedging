@@ -35,7 +35,7 @@
 \centering
 {\large\bfseries\color{navy} Abstract\par}
 \vspace{2mm}
-We price a zero-cost Asian collar on two Brent futures using moment matching and validate the approximation against Monte Carlo. The liquidity-aware hedge uses listed options to manage vega and both Brent futures to cover residual delta, measured at fixed implied volatility. We rebalance the futures at the first trading session of each week and intervene again if residual exposure exceeds three times its historical mean. In the 297-session backtest, this rule triggered six additional rebalances and produced a mean squared daily P\&L of 375.769 million USD$^2$.
+We price a zero-cost Asian collar on two Brent futures using moment matching and validate the approximation against Monte Carlo. The selected liquidity-aware hedge spreads its opening option orders over five trading sessions. It uses listed options to manage vega and both futures to cover residual delta at fixed implied volatility. The futures rebalance weekly and on six extra dates identified by a delta threshold in the immediate-entry reference. Over 297 sessions, the selected hedge produces a mean squared daily P\&L of 287.534 million USD$^2$.
 \end{minipage}
 \end{center}
 \tableofcontents
@@ -143,7 +143,6 @@ Valuation date & Put price difference & Call price difference\\
 
 \PricingGreeks{} \PricingTiming{} We use moment matching for daily repricing because it gives repeatable values and Greeks without resampling. Monte Carlo measures the approximation error under the same model assumptions.
 
-The Monte Carlo replay with the Normal option rule and the weekly futures schedule with a threshold scores 378.70 million USD$^2$. It uses a single seed and solves for a new put strike, so the score combines changes in the contract, daily values and hedge ratios. The fixed-strike comparison above isolates the pricing approximation.
 \clearpage
 \section{Hedging Strategy}
 \subsection{From sensitivities to positions}
@@ -167,7 +166,7 @@ The put and short call usually have vegas of opposite signs. Their sum describes
 \begin{minipage}{.86\linewidth}
 \centering
 \includegraphics[width=\linewidth]{figures/hedge_vega.pdf}
-\captionof{figure}{Close-of-session vega in the liquidity-aware replay. Net vega adds the contribution of the OTC legs and the listed option inventory for the same future. Each panel uses its own vertical scale.}\label{fig:hedge-vega}
+\captionof{figure}{Close-of-session vega for the selected five-session hedge. Net vega adds the contributions of the OTC legs and the listed option inventory for the same future. Each panel uses its own vertical scale.}\label{fig:hedge-vega}
 \end{minipage}
 \end{center}
 
@@ -176,11 +175,11 @@ On the first trading session of each week we move both futures positions towards
 \begin{equation}
  R_t=\sqrt{\sum_{j=1}^2\bigl(D_{j,t}+Lq_{F_j,t^-}\bigr)^2}.
 \end{equation}
-We use the norm so that exposures to different futures are counted separately even when their signs differ. After the option fills, we compare $R_t$ with three times its average over earlier sessions. If it exceeds that threshold between scheduled rebalances, we update both futures targets. The replay makes this decision at the daily close. Lot rounding and quote availability can leave a residual.
+The norm captures exposure to both futures even when their signs differ. In the immediate-entry reference, an extra rebalance is triggered when $R_t$ exceeds three times its mean over earlier sessions. The selected hedge uses the dates identified by that rule. It sizes each futures order at the close using the delta left by its own option fills. Lot rounding and quote availability can leave a residual.
 
 \begin{center}
 \includegraphics[width=.94\linewidth]{figures/hedge_delta.pdf}
-\captionof{figure}{Residual delta before futures orders and the threshold based on past sessions. The highlighted points are the six extra rebalances.}\label{fig:hedge-delta}
+\captionof{figure}{Pre-trade residual delta and threshold in the immediate-entry reference. The highlighted points are the six extra futures dates used by the selected five-session hedge.}\label{fig:hedge-delta}
 \end{center}
 \clearpage
 \subsection{Alternative approaches}
@@ -189,20 +188,20 @@ Two alternatives explain the scope of the final strategy. A common-clock Normal 
 \subsection{Liquidity-aware option selection}
 Liquidity-aware selection uses the spread relative to vega and the frequency of eligible quotes over the last 20 trading sessions. That frequency also limits increases in position size. During a contract replacement, both strategies can close the old position at a valid current price. The liquidity-aware rule also lets us reduce a position in an option we plan to keep. We can sell at the observed bid or buy back at the observed ask even if the quote fails the entry filters. Available market depth is unknown.
 
-Figure~\ref{fig:liquidity-exit} shows how this rule works for an April call with a strike of 80 USD/bbl. On 5 January 2021, the bid was 0.01 USD/bbl and the spread was 160\% of the midpoint, above the 50\% entry limit. Normal kept its 998 lots. Liquidity-aware sold 625 lots at the bid, cutting its position from 962 lots to its target of 337. With a settlement of 0.04 USD/bbl, the sale cost 18,750 USD relative to settlement.
+\SelectedExitExample{}
 
 \begin{center}
 \begin{minipage}{.90\linewidth}
 \centering
 \includegraphics[width=\linewidth]{figures/04_liquidity.pdf}
-\captionof{figure}{Closing positions in the same listed call under Normal and liquidity-aware. The dashed line shows the liquidity-aware target.}\label{fig:liquidity-exit}
+\captionof{figure}{Closing positions in the same listed call under Normal and the selected liquidity-aware hedge. Both replays use five-session entry. The dashed line shows the selected hedge's target.}\label{fig:liquidity-exit}
 \end{minipage}
 \end{center}
 
-Over the replay, the exit rule reduced 1,126 lots in 40 trades across 35 sessions. In 26 of those trades, covering 1,103 lots, Normal held the same option in the same hedge leg and left its position unchanged. The 40 trades cost a total of 33,740 USD relative to settlement. Section~\ref{sec:results} presents the overall backtest results.
+\SelectedExitTotals{} Section~\ref{sec:results} presents the overall backtest results.
 \clearpage
 \section{Daily Backtest and P\&L Accounting}
-The strategy is implemented as a daily replay, with distinct target and executed positions. Each session updates current market data and any observed fixing, recalibrates the model, reprices the OTC collar and marks inherited inventory. Option orders are simulated first. Futures orders then follow the weekly schedule and the threshold rule using the resulting inventory. Purchases use the observed ask, sales the observed bid, and quantities are whole lots. A missing required quote side blocks the order.
+The strategy is implemented as a daily replay, with distinct target and executed positions. Each session updates current market data and any observed fixing, recalibrates the model, reprices the OTC collar and marks inherited inventory. Option orders are simulated first, with opening lots phased in as described in Section~\ref{sec:staged-entry}. On the weekly and extra futures dates, futures orders use the resulting option inventory. Purchases use the observed ask, sales the observed bid, and quantities are whole lots. A missing required quote side blocks the order.
 
 Let $q_{i,t-1}$ denote the position in listed instrument $i$ carried into session $t$, $m_{i,t}$ its per-barrel settlement or mark, $\Delta q_{i,t}$ the signed trade and $p_{i,t}$ its execution price. For an ordinary futures-style margined position, the inherited variation margin and trade contribution relative to mark are
 \begin{align}
@@ -217,7 +216,7 @@ Let $V_t$ be the dollar OTC value and $C_t$ cash after the daily flows. The comb
  \qquad \mathrm{RMSE}=\sqrt{\mathrm{MSE}},\qquad n=297.
  \label{eq:mse}
 \end{equation}
-The opening session is included. The ledger records blocked orders and reconciles the daily P\&L with the change in portfolio value. Both main training replays finish with closed hedge inventory.
+The opening session is included. The ledger records blocked orders and reconciles the daily P\&L with the change in portfolio value. The benchmark and selected hedge both finish with closed inventory.
 \subsection{Timing assumptions and operational limits}
 The model uses available fixings and current or earlier market observations. The data are daily snapshots, so we assume the quoted bid or ask is available at the time of rebalancing. The snapshot gives a price and leaves the available size unknown. Exercise and blocked orders can leave positions open, which the ledger carries until they can be closed or settled.
 
@@ -226,50 +225,68 @@ A held option needs a daily value even when its settlement is missing. In that c
 \clearpage
 \section{In-Sample Results}\label{sec:results}
 \subsection{Benchmark comparison}
-The historical PCHIP Normal benchmark uses the original option selection rule, sticky-moneyness collar deltas and a daily May futures hedge. The selected strategy uses liquidity-aware options, fixed-IV deltas and the weekly futures schedule with a threshold. Both strategies use the same collar, with $K_p=44.3276$ USD/bbl, and the same OTC valuation path under moment matching, PCHIP interpolation and flat tails.
+The historical PCHIP Normal benchmark uses the original option selection rule, sticky-moneyness collar deltas and a daily May futures hedge. The selected strategy stages its liquidity-aware option entry over five sessions, uses fixed-IV deltas and rebalances both futures on weekly and extra dates. Both strategies use the same collar, with $K_p=44.3276$ USD/bbl, and the same OTC valuation path under moment matching, PCHIP interpolation and flat tails.
 \begin{center}\small
 \begin{tabular}{lrr}\toprule
-Measure & Historical PCHIP Normal & \textbf{Selected strategy}\\\midrule
-MSE (million USD$^2$) & 424.124 & \textbf{375.769}\\
-MSE after opening (million USD$^2$) & 123.55 & 76.00\\
-RMSE (USD) & 20,594 & 19,385\\
-Cumulative P\&L (USD) & $-658{,}872$ & $-515{,}617$\\
-Execution costs (USD) & 427,360 & 443,170\\
+Measure & Historical PCHIP Normal & \textbf{Five-session entry}\\\midrule
+MSE (million USD$^2$) & 424.124 & \textbf{287.534}\\
+MSE after opening (million USD$^2$) & 123.55 & 272.91\\
+RMSE (USD) & 20,594 & 16,957\\
+Cumulative P\&L (USD) & $-658{,}872$ & $-792{,}804$\\
+Execution costs (USD) & 427,360 & 403,350\\
 Theoretical option marks & 448 & 400\\
 Terminal inventory & Closed & Closed\\\bottomrule
 \end{tabular}
 \captionof{table}{Historical benchmark and selected strategy on the same contract. The post-opening MSE covers the 296 sessions after inception.}
 \end{center}
-The selected strategy reduces full-sample MSE by 11.4\% and also lowers the score after the opening session. This comparison measures the combined effect of option execution, the delta convention and the futures schedule.
+The selected hedge reduces full-sample MSE by 32.2\%. Its MSE after opening is higher. The comparison combines the effects of option execution, staged entry, the delta convention and the futures schedule.
 
 \begin{center}
 \includegraphics[width=.90\linewidth]{figures/06_results.pdf}
-\captionof{figure}{Portfolio value and squared daily P\&L for the selected liquidity-aware hedge. The lower axis uses logarithmic spacing above one million USD$^2$ and shows zero at the bottom. The arithmetic mean of the daily squares gives the MSE in \eqref{eq:mse}.}\label{fig:strategy-results}
+\captionof{figure}{Portfolio value and squared daily P\&L for the selected five-session hedge. The lower axis uses logarithmic spacing above one million USD$^2$ and shows zero at the bottom. The arithmetic mean of the daily squares gives the MSE in \eqref{eq:mse}.}\label{fig:strategy-results}
 \end{center}
 
 \clearpage
 \subsection{Effect of the extra rebalance rule}
-We run two liquidity-aware hedges with the same fixed-IV deltas and weekly futures schedule. Both runs produce identical option fills. The threshold adds six sessions with futures orders.
+We compare two five-session entry replays with the same fixed-IV deltas and weekly futures dates. Their option fills match. The selected replay adds the six extra dates identified by the threshold in the immediate-entry reference.
 \begin{center}\small
 \begin{tabular}{lrr}\toprule
-Measure & Weekly & Weekly + threshold\\\midrule
-MSE (million USD$^2$) & 377.286 & 375.769\\
-Cumulative P\&L (USD) & $-548{,}875$ & $-515{,}617$\\
-Execution costs (USD) & 442,660 & 443,170\\
-RMS residual delta (barrels) & 1,691 & 1,247\\
-Sessions with futures fills & 45 & 51\\\bottomrule
+Measure & Weekly & Weekly + extra dates\\\midrule
+\StagedThresholdRows
+\bottomrule
 \end{tabular}
-\captionof{table}{Effect of the threshold within the weekly liquidity-aware strategy. Residual delta combines the two futures exposures after trading.}
+\captionof{table}{Effect of the extra futures dates with five-session option entry. Residual delta combines the two futures exposures after trading.}
 \end{center}
-Of the 60 scheduled sessions, 45 produce futures fills. The six extra rebalances trade 31 April lots and nine May lots in total. The threshold reduces RMS residual delta by 26\% and MSE by 0.40\%, at an additional execution cost of 510 USD. The main effect is tighter control of the residual exposure between scheduled rebalances.
+\StagedThresholdFinding{}
+
+\subsection{Staged Entry Selected Strategy}\label{sec:staged-entry}
+The selected hedge spreads the opening option orders over five trading sessions. It schedules cumulative amounts of 20\%, 40\%, 60\%, 80\% and 100\% of the initial lots. Daily changes in hedge targets still apply from the second session, and trades remain subject to the liquidity rules.
+
+Both entry rules use the same 297 sessions and the same futures rebalance dates. Each futures order uses the residual delta after option execution.
+
+\begin{center}\small
+\begin{minipage}{.94\linewidth}
+\centering
+\begin{tabular}{lrr}\toprule
+Measure & Immediate & \textbf{Five-session entry}\\\midrule
+Opening execution cost (USD) & 298,510 & 67,950\\
+Full-sample MSE (million USD$^2$) & 375.77 & \textbf{287.53}\\
+MSE from session 6 (million USD$^2$) & 76.96 & 168.53\\
+Cumulative P\&L (USD) & $-515{,}617$ & $-792{,}804$\\\bottomrule
+\end{tabular}
+\captionof{table}{Immediate and five-session entry. The comparison from session 6 starts after the scheduled entry period.}\label{tab:staged-entry}
+\end{minipage}
+\end{center}
+
+We select five-session entry because the lower opening cost reduces full-sample MSE by 23.5\%. The smaller initial option position leaves more vega exposure during entry. From session 6 onward, the immediate-entry replay has lower MSE.
 
 \subsection{Choice of smile tails}\label{sec:tails-choice}
-Re-solving the put strike under the cubic tail raises MSE from 375.77 to 409.22 million USD$^2$. \MatchedTailsFinding{}
+\RestruckTailsFinding{} \MatchedTailsFinding{}
 
 The cubic improves IV estimates near the edge. For the more distant strikes in the replay, we retain flat tails to anchor the volatility to an observed quote. This can miss a genuine market skew. In this replay the comparison at common marks also favours flat tails.
 \clearpage
 \section{Sensitivity to Theoretical Option Marks}\label{sec:marks}
-\textbf{Problem.} Missing settlements leave part of the daily P\&L dependent on estimated prices. In the liquidity-aware replay, 400 of 1,113 option marks are theoretical, across 224 sessions. In all 400 cases the option strike is outside the range of available peer strikes.
+\textbf{Problem.} Missing settlements leave part of the daily P\&L dependent on estimated prices. In the selected five-session replay, 400 of 1,113 option marks are theoretical, across 224 sessions. In all 400 cases the option strike is outside the range of available peer strikes.
 
 \textbf{Marking rule.} For a missing settlement, we take IVs from at least two strikes on the same day, future and expiry, excluding the option being marked. We interpolate with a PCHIP cubic spline inside the peer range and use the nearest observed IV outside it. We then price the option with Black-76. All missing settlements in this replay use the flat part of the rule. When the settlement is observed but the quote is excluded from calibration, we keep the observed mark and may still estimate IV from peers to calculate the Greeks.
 
@@ -283,12 +300,12 @@ Hidden strike & Observations & Price RMSE (USD/bbl)\\\midrule
 \end{center}
 
 \textbf{Action and result.} We keep the original orders, fill prices and observed settlements. We change only the theoretical marks, shifting them by the 10th or 90th percentile of the observed-minus-model errors outside the peer range and keeping the revised prices within their pricing bounds. \MarkStressFinding{} The exercise isolates the effect of replacing missing marks in the accounts. The actual settlements on those days remain unknown.
-\plot[.76]{07_mark_audit}{Liquidity-aware MSE with the original marks and under two alternative marking scenarios. Trades and fill prices are identical in all three cases.}
+\plot[.76]{07_mark_audit}{MSE of the selected five-session hedge under three marking scenarios. Trades and fill prices are fixed.}
 \clearpage
 \section{Conclusion}
 We calibrate the two futures smiles from listed option quotes, use PCHIP inside the observed range and keep volatility flat beyond the endpoints. Under correlated GBMs, moment matching gives a zero-cost put strike of 44.3276 USD/bbl and supports daily repricing. The fixed-strike Monte Carlo check shows where the approximation matters for prices and Greeks.
 
-Our selected policy is the \textbf{liquidity-aware hedge}. It sizes listed options separately for the put and call vegas on each future and uses both Brent futures to cover residual delta at fixed IV. The futures rebalance weekly and when the remaining exposure exceeds the historical threshold. The replay uses the option exit rule to reduce 1,126 lots and executes six extra futures rebalances.
+Our selected policy is the \textbf{liquidity-aware hedge with five-session entry}. It sizes listed options separately for the put and call vegas on each future and uses both Brent futures to cover residual delta at fixed IV. The futures rebalance weekly and on the six extra dates identified by the reference threshold. The option exit rule reduces 940 lots.
 
-Across 297 sessions, the hedge closes all positions and records cumulative P\&L of $-515{,}617$ USD and execution costs of 443,170 USD. Its \textbf{mean squared daily P\&L is 375.769 million USD$^2$}. Figure~\ref{fig:strategy-results} shows the portfolio value and daily squared P\&L. The opening session contributes most of the squared P\&L, and the marking stress shows how sensitive the score is to missing settlements.
+Across 297 sessions, the hedge closes all positions and records cumulative P\&L of $-792{,}804$ USD and execution costs of 403,350 USD. Its \textbf{mean squared daily P\&L is 287.534 million USD$^2$}. Figure~\ref{fig:strategy-results} shows the portfolio value and daily squared P\&L. Staging lowers the full-sample score through lower opening costs. Its MSE after the entry period is higher than with immediate entry. The marking stress shows how missing settlements affect the score.
 \end{document}

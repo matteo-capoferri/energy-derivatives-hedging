@@ -91,6 +91,18 @@ def summarize_run(args, config, settings, daily, market, smiles, sofr, cash_inde
                   exit_exception=args.exit_exception and args.liquidity_aware,
                   mse_after_open=float(daily.hedged_pnl.iloc[1:].pow(2).mean()),
                   futures_hedge=futures_summary(daily, args.futures_policy, args.extra_delta_multiple))
+    if args.reference_extra_schedule:
+        report["futures_hedge"]["extra_schedule_source"] = "immediate-entry"
+    if args.entry_sessions > 1:
+        entry = daily.loc[daily.entry_step.gt(0)]
+        squared = entry.hedged_pnl.pow(2).sum()
+        total_squared = daily.hedged_pnl.pow(2).sum()
+        report["entry_schedule"] = dict(
+            sessions=args.entry_sessions, active_sessions=len(entry),
+            first_pnl=float(daily.hedged_pnl.iloc[0]), cumulative_pnl=float(entry.hedged_pnl.sum()),
+            execution_cost=float(-entry.execution_pnl.sum() - entry.option_execution_pnl.sum()),
+            squared_pnl=float(squared), squared_pnl_share=float(squared / total_squared) if total_squared else 0.,
+        )
     if args.futures_policy == "weekly-april":
         report["front_hedge"] = dict(schedule="weekly", trading_sessions=int(daily.front_futures_turnover.gt(0).sum()),
                                     turnover_lots=int(daily.front_futures_turnover.sum()),

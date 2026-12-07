@@ -119,6 +119,15 @@ class BacktestAccountingTests(unittest.TestCase):
         self.assertGreater(result.delta_norm_before_trade_bbl.iloc[2], result.extra_hedge_threshold_bbl.iloc[2])
         self.assertLess(result.accounting_error.abs().max(), 1e-6)
 
+        with patch("backtest.operational.collar_leg_sensitivities", side_effect=legs):
+            reference = run_pchip(dates, dict(contracts=contracts, correlation=.8), spot, {}, quotes,
+                                  weekly_futures_hedge=True, weekly_delta_multiple=3.,
+                                  extra_rebalance_sessions={dates[1]})
+        self.assertEqual(reference.futures_rebalance_reason.tolist(),
+                         ["weekly", "extra", "none", "none", "weekly", "liquidation"])
+        np.testing.assert_array_equal(reference.front, [2, 3, 3, 3, 6, 0])
+        np.testing.assert_array_equal(reference.second, [3, 3, 3, 3, 7, 0])
+
     def test_terminal_payoff_is_counted_once_as_derivative_value(self):
         result = self.run_scenario([(0, 0), (3, 0)], [60, 60])
         self.assertEqual(result["cash"].iloc[-1], 0)

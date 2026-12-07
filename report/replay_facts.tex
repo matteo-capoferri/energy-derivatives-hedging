@@ -11,18 +11,37 @@ The price and delta differences lie within the estimated Monte Carlo intervals o
 At inception, one call returning both leg values and their Greeks took a median of 20.6 ms with moment matching and 323.4 ms with Monte Carlo using one batch, with market inputs already loaded.
 }
 \newcommand{\ProxyFinding}{%
-The engine can use an option on a correlated future when a suitable May option is unavailable. It then scales vega using ATM IV changes and maps option delta back to the two reference futures. The fallback selected a proxy in 10 leg-sessions under Normal and 13 under liquidity-aware. Every proxy target was zero lots, so no proxy entered the executed hedge or its delta.
+The engine can use an option on a correlated future when a suitable May option is unavailable. It then scales vega using ATM IV changes and maps option delta back to the two reference futures. With five-session entry, the fallback selected a proxy in 10 leg-sessions under Normal and 13 under liquidity-aware. Every proxy target was zero lots, so no proxy entered the executed hedge or its delta.
+}
+\newcommand{\SelectedExitExample}{%
+Figure~\ref{fig:liquidity-exit} shows an April call with a strike of 80 USD/bbl. On 5 January 2021, the bid was 0.01 USD/bbl and the spread was 160\% of the midpoint, above the 50\% entry limit. Normal kept its 998 lots. The selected hedge sold 461 lots at the bid, cutting its position from 798 lots to its target of 337. With a settlement of 0.04 USD/bbl, the sale cost 13,830 USD relative to settlement.
+}
+\newcommand{\SelectedExitTotals}{%
+Over the selected replay, the exit rule reduced 940 lots in 36 trades across 31 sessions. In 22 of those trades, covering 917 lots, Normal held the same option in the same hedge leg and left its position unchanged. The 36 trades cost a total of 25,300 USD relative to settlement.
+}
+\newcommand{\StagedThresholdRows}{%
+MSE (million USD$^2$) & 288.628 & 287.534\\
+Cumulative P\&L (USD) & $-823{,}951$ & $-792{,}804$\\
+Execution costs (USD) & 402,850 & 403,350\\
+RMS residual delta (barrels) & 14,724 & 14,687\\
+Sessions with futures fills & 52 & 58\\
+}
+\newcommand{\StagedThresholdFinding}{%
+The six extra rebalances trade 28 April lots and nine May lots in total. They reduce full-sample MSE by 0.38\% and RMS residual delta by 0.25\%, at an additional execution cost of 500 USD.
 }
 \newcommand{\TailCoverageFinding}{%
 Of the 587 lookups outside the observed range, 391 are more than one adjacent strike gap beyond the nearest endpoint and reach the cubic rule's cap.
 }
+\newcommand{\RestruckTailsFinding}{%
+We rebuild the five-session hedge for each tail rule, including its extra futures dates. Re-solving the put strike under the cubic tail raises MSE from 287.53 to 319.30 million USD$^2$.
+}
 \newcommand{\MatchedTailsFinding}{%
-With the same put strike, cubic tails yield 377.74 million USD$^2$ using their own OTC marks. When both hedges are scored with the same flat-tail OTC marks, the cubic hedge scores 394.17 versus 375.77 million USD$^2$ for the flat-tail hedge.
+With the same put strike, cubic tails yield 308.91 million USD$^2$ using their own OTC marks. At common flat-tail OTC marks, the cubic hedge scores 317.79 and the flat-tail hedge scores 287.53 million USD$^2$.
 }
 \newcommand{\MarkAuditRows}{%
 Inside the peer range & 2,982 & 0.0045\\
 Outside the peer range & 538 & 0.0890\\
 }
 \newcommand{\MarkStressFinding}{%
-At the 90th percentile the shift is $+0.1192$ USD/bbl and the MSE rises from 375.77 to 536.78 million USD$^2$, an increase of 42.85\%.
+At the 90th percentile the shift is $+0.1192$ USD/bbl and the MSE rises from 287.53 to 391.40 million USD$^2$, an increase of 36.12\%.
 }

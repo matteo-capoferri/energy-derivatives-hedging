@@ -17,11 +17,18 @@ from pricing.calculate_collar_strike_mm import calculate_collar_strike_mm
 from pricing.monte_carlo import DEFAULT_PATHS, DEFAULT_SEED, calculate_collar_strike_mc
 from reporting.replay import summarize as summarize
 
+from .lifecycle import cash_index_table, contract_last_trade_dates
+from .operational import run_pchip
+
 
 # Training reference for 19 COJ21 fixings and the final COK21 fixing.
 BENCHMARK_MSE = 424123887.0354527
+DEFAULT_STRATEGY = "staged-entry"
+REPORT_STRATEGY = (True, "fixed-iv", "weekly-threshold")
+STAGED_ENTRY_SESSIONS = {"staged-entry": 5, "staged-entry-10": 10}
 STRATEGIES = {
-    "report": (True, "fixed-iv", "weekly-threshold"),
+    "report": REPORT_STRATEGY,
+    **dict.fromkeys(STAGED_ENTRY_SESSIONS, REPORT_STRATEGY),
     "benchmark": (False, "sticky-moneyness", "daily-may"),
     "weekly": (True, "fixed-iv", "weekly"),
     "matched-normal": (False, "fixed-iv", "weekly-threshold"),
@@ -99,6 +106,29 @@ def research_hedges(args, market, dates):
     return None, None
 
 
+def replay_orders(args, config, dates, settings, market, smiles, sofr, cash_index):
+    """Replay the selected orders, using the immediate-entry extra dates when staged."""
+    collar_risk, option_sizer = research_hedges(args, market, dates)
+    inputs = (dates, settings, market.spot, smiles, market.trading_quotes)
+    rules = dict(
+        sofr=sofr, payment_date=dates[-1], barrels=config.notional, lot_size=config.lot_size,
+        marking_quotes=market.marking_quotes, calibration_quotes=market.calibration_quotes,
+        final_futures=cash_index_table(args.final_future_settlements), event_cash_index=cash_index,
+        last_trade_dates=contract_last_trade_dates(market.marking_quotes, config),
+        liquidity_aware=args.liquidity_aware, audit_marks=args.mark_audit,
+        exit_exception=args.exit_exception, collar_risk=collar_risk, option_sizer=option_sizer,
+        weekly_front_hedge=args.futures_policy == "weekly-april",
+        weekly_futures_hedge=args.futures_policy in ("weekly", "weekly-threshold"),
+        weekly_delta_multiple=args.extra_delta_multiple,
+    )
+    extra_dates = None
+    if args.reference_extra_schedule:
+        reference = run_pchip(*inputs, **rules)
+        extra_dates = set(reference.index[reference.futures_rebalance_reason.eq("extra")])
+    daily = run_pchip(*inputs, **rules, entry_sessions=args.entry_sessions, extra_rebalance_sessions=extra_dates)
+    return daily, collar_risk or option_sizer
+
+
 def output_directory(configuration, liquidity_aware, mark_audit, pricing="mm", smile_extrapolation="flat",
                      *, weekly_front_hedge=False):
     if liquidity_aware:
@@ -156,13 +186,14 @@ def parse_arguments(argv=None):
     Returns the parser, parsed options and resolved backtest configuration.
     """
     parser = ArgumentParser(
-        description="Run the Brent collar backtest. Default: the liquidity-aware report strategy.",
-        epilog=("Strategies: report (weekly + threshold), benchmark (historical Normal), "
+        description="Run the Brent collar backtest. Default: the liquidity-aware hedge with five-session entry.",
+        epilog=("Strategies: report (immediate entry), staged-entry and staged-entry-10 (option entry over 5 or 10 sessions), "
+                "benchmark (historical Normal), "
                 "weekly (report hedge without the threshold), matched-normal (Normal options with "
                 "the report futures schedule), legacy-liquidity, nig and scenario (research variants)."),
     )
     add_data_args(parser)
-    parser.add_argument("--strategy", choices=STRATEGIES, help="Hedge preset (default: report)")
+    parser.add_argument("--strategy", choices=STRATEGIES, help=f"Hedge preset (default: {DEFAULT_STRATEGY})")
     parser.add_argument("--pricing", choices=("mm", "monte-carlo"), default="mm",
                         help="Collar pricing and sensitivities (default: mm)")
     parser.add_argument("--smile-extrapolation", choices=("flat", "pchip"), default="flat",
@@ -203,11 +234,13 @@ def parse_arguments(argv=None):
         elif args.verify_benchmark or args.liquidity_aware is False or args.futures_policy == "weekly-april":
             args.strategy = "benchmark"
         else:
-            args.strategy = "report"
+            args.strategy = DEFAULT_STRATEGY
     liquidity, delta, futures = STRATEGIES[args.strategy]
+    args.entry_sessions = STAGED_ENTRY_SESSIONS.get(args.strategy, 1)
     args.liquidity_aware = liquidity if args.liquidity_aware is None else args.liquidity_aware
     args.delta_convention = args.delta_convention or delta
     args.futures_policy = args.futures_policy or futures
+    args.reference_extra_schedule = args.entry_sessions > 1 and args.futures_policy == "weekly-threshold"
     if args.mark_audit is None:
         args.mark_audit = args.strategy == "legacy-liquidity" and args.liquidity_aware
     if args.futures_policy == "weekly-threshold":

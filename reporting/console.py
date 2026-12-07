@@ -7,7 +7,11 @@ def print_inception(config, settings, dates, args):
     tails = "bounded cubic" if args.smile_extrapolation == "pchip" else "flat"
     print(f"\n{args.strategy} | {method} | {selection} options | {tails} smile tails")
     print(f"Collar delta: {args.delta_convention} | Futures: {args.futures_policy}")
-    if args.extra_delta_multiple is not None:
+    if args.entry_sessions > 1:
+        print(f"Opening option targets staged over {args.entry_sessions} sessions")
+    if args.reference_extra_schedule:
+        print("Extra futures rebalances follow the immediate-entry dates")
+    elif args.extra_delta_multiple is not None:
         print(f"Threshold: {args.extra_delta_multiple:g} x mean past residual delta")
     print(f"Put strike {settings['Kp']:,.4f} | Call strike {settings['Kc']:,.4f} USD/bbl")
     print(f"{' / '.join(config.contracts)} | {dates[0]:%Y-%m-%d} to {dates[-1]:%Y-%m-%d}"

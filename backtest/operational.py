@@ -25,7 +25,7 @@ def run_pchip(dates, arguments, spot, smiles, quotes, *, sofr=None, payment_date
               event_cash_index=None, last_trade_dates=None,
               liquidate=True, liquidity_aware=False, audit_marks=False, weekly_front_hedge=False,
               weekly_futures_hedge=False, weekly_delta_multiple=None, exit_exception=True,
-              collar_risk=None, option_sizer=None):
+              collar_risk=None, option_sizer=None, entry_sessions=1, extra_rebalance_sessions=None):
     """Replay the collar hedge one ICE session at a time.
 
     Inputs: ordered session dates; collar settings (strikes, contracts and
@@ -40,6 +40,8 @@ def run_pchip(dates, arguments, spot, smiles, quotes, *, sofr=None, payment_date
     The exit exception permits reductions on observed quotes outside the
     entry filters. The optional research callbacks supply alternative collar
     Greeks or adjust the option targets before orders are submitted.
+    An entry schedule defers the first option orders and leaves subsequent
+    target changes in force. Extra futures dates can be taken from a reference replay.
 
     Returns a DataFrame indexed by session with targets, executed holdings,
     clearing events, cash flows, daily hedge P&L and reconciliation errors.
@@ -54,6 +56,8 @@ def run_pchip(dates, arguments, spot, smiles, quotes, *, sofr=None, payment_date
     dates = pd.DatetimeIndex(dates)
     if dates.empty or dates.hasnans or dates.has_duplicates or not dates.is_monotonic_increasing:
         raise ValueError("Dates must be valid, unique and chronological")
+    if not isinstance(entry_sessions, int) or entry_sessions < 1:
+        raise ValueError("The option entry schedule requires a positive integer number of sessions")
     if sofr is not None and (not sofr.index.equals(dates) or payment_date is None or payment_date < dates[-1]):
         raise ValueError("Funding dates and payment date must cover the backtest")
     contracts = arguments["contracts"]
@@ -64,6 +68,8 @@ def run_pchip(dates, arguments, spot, smiles, quotes, *, sofr=None, payment_date
     if weekly_delta_multiple is not None and (
             not weekly_futures_hedge or not np.isfinite(weekly_delta_multiple) or weekly_delta_multiple <= 0):
         raise ValueError("A positive delta multiple requires the weekly futures hedge")
+    if extra_rebalance_sessions is not None and not weekly_futures_hedge:
+        raise ValueError("Reference extra dates require the weekly futures hedge")
     collar_risk = collar_leg_sensitivities if collar_risk is None else collar_risk
     weekly_sessions = (set(dates[~dates.to_period("W-SUN").duplicated()])
                        if weekly_front_hedge or weekly_futures_hedge else set())
@@ -83,9 +89,10 @@ def run_pchip(dates, arguments, spot, smiles, quotes, *, sofr=None, payment_date
     empty = marking_quotes.iloc[:0]
     cash, previous_value = 0., 0.
     prior_wanted = dict.fromkeys(names)
+    opening_targets = {}
     records = []
 
-    for today in dates:
+    for session, today in enumerate(dates, 1):
         # 1. Today's market and yesterday's positions.
         daily, settings, growth = prepare_day(today, arguments, spot, quotes, sofr, payment_date)
         daily_calibration = calibration_quotes.loc[calibration_quotes.date == today]
@@ -94,6 +101,9 @@ def run_pchip(dates, arguments, spot, smiles, quotes, *, sofr=None, payment_date
         old_cash = cash
         report = {}
         terminal = liquidate and today == dates[-1]
+        staging = entry_sessions > 1 and session <= entry_sessions and not terminal
+        if entry_sessions > 1:
+            report["entry_step"] = session if staging else 0
         liquidity = availability.loc[today] if liquidity_aware else None
         rank_candidates = (partial(rank_liquid_options, availability=liquidity)
                            if liquidity_aware else nearest_option)
@@ -302,6 +312,19 @@ def run_pchip(dates, arguments, spot, smiles, quotes, *, sofr=None, payment_date
                         wanted = sized_targets[name]
                 except UnsupportedSettlement:
                     pass
+            if staging:
+                if session == 1 and ticker is not None and wanted:
+                    opening_targets[name] = (ticker, wanted)
+                if name in opening_targets:
+                    opening_ticker, opening_lots = opening_targets[name]
+                    if ticker != opening_ticker or (wanted is not None and wanted * opening_lots <= 0):
+                        del opening_targets[name]
+                    elif wanted is not None:
+                        # Defer the opening order while keeping the current target's direction and limit.
+                        deferred = opening_lots - int(opening_lots * session / entry_sessions)
+                        report[f"{name}_entry_full_lots"] = opening_lots
+                        report[f"{name}_entry_live_target_lots"] = wanted
+                        wanted = int(np.clip(wanted - deferred, min(0, wanted), max(0, wanted)))
             desired[name] = (ticker, wanted)
             if held[name] is not None and held[name] != ticker:
                 closing = marks[held[name]]
@@ -390,14 +413,16 @@ def run_pchip(dates, arguments, spot, smiles, quotes, *, sofr=None, payment_date
         delta_threshold = np.nan
         rebalance_reason = "none"
         if weekly_futures_hedge:
-            if weekly_delta_multiple is not None and prior_delta_count:
+            if extra_rebalance_sessions is None and weekly_delta_multiple is not None and prior_delta_count:
                 delta_threshold = weekly_delta_multiple * prior_delta_sum / prior_delta_count
+            extra_session = (delta_norm > delta_threshold if extra_rebalance_sessions is None
+                             else today in extra_rebalance_sessions)
             if terminal:
                 rebalance_reason = "liquidation"
             elif delta_supported:
                 if today in weekly_sessions:
                     rebalance_reason = "weekly"
-                elif delta_norm > delta_threshold:
+                elif extra_session:
                     rebalance_reason = "extra"
             # Use past sessions only when deciding whether today's residual is unusual.
             if delta_supported:

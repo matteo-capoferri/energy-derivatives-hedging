@@ -4,9 +4,7 @@ import sys
 
 import pandas as pd
 
-from backtest.lifecycle import cash_index_table, contract_last_trade_dates
-from backtest.operational import run_pchip
-from backtest.submission import (export_results, load_market, parse_arguments, research_hedges,
+from backtest.submission import (export_results, load_market, parse_arguments, replay_orders,
                                  run_output_directory, verify_training_score)
 from preprocessing.sofr import prepare_sofr
 from reporting.console import print_inception, print_results
@@ -15,10 +13,11 @@ from reporting.replay import summarize_run
 
 # Edit these five settings and run this file.
 RUN_SETTINGS = {
-    # "report" uses the final hedge. "benchmark" runs historical Normal.
+    # "staged-entry" is the selected five-session hedge. "report" uses immediate entry.
+    # "staged-entry-10" uses ten sessions. "benchmark" runs historical Normal.
     # "weekly" drops the threshold. "matched-normal" changes only option selection.
     # "legacy-liquidity" uses the old schedule. "nig" and "scenario" are research runs.
-    "strategy": "report",
+    "strategy": "staged-entry",
     "pricing": "mm",                # "mm" for moment matching, "monte-carlo" for simulation.
     "smile_extrapolation": "flat",  # "flat" for flat tails, "pchip" for cubic tails.
     "nig_paths": 32768,             # Even path count for the "nig" strategy.
@@ -45,23 +44,10 @@ def main(argv=None):
         cash_index = prepare_sofr(config.sofr, pd.date_range(dates[0], dates[-1])).cash_growth.cumprod()
 
         # Replay the option and futures orders.
-        collar_risk, option_sizer = research_hedges(args, market, dates)
-        daily = run_pchip(
-            dates, settings, market.spot, smiles, market.trading_quotes,
-            sofr=sofr, payment_date=dates[-1], barrels=config.notional, lot_size=config.lot_size,
-            marking_quotes=market.marking_quotes, calibration_quotes=market.calibration_quotes,
-            final_futures=cash_index_table(args.final_future_settlements), event_cash_index=cash_index,
-            last_trade_dates=contract_last_trade_dates(market.marking_quotes, config),
-            liquidity_aware=args.liquidity_aware, audit_marks=args.mark_audit,
-            exit_exception=args.exit_exception, collar_risk=collar_risk, option_sizer=option_sizer,
-            weekly_front_hedge=args.futures_policy == "weekly-april",
-            weekly_futures_hedge=args.futures_policy in ("weekly", "weekly-threshold"),
-            weekly_delta_multiple=args.extra_delta_multiple,
-        )
+        daily, research = replay_orders(args, config, dates, settings, market, smiles, sofr, cash_index)
 
         # Score the replay and run the selected checks.
-        report, daily = summarize_run(args, config, settings, daily, market, smiles, sofr, cash_index,
-                                      collar_risk or option_sizer)
+        report, daily = summarize_run(args, config, settings, daily, market, smiles, sofr, cash_index, research)
         verify_training_score(args, config, report["mse"])
     except ValueError as exc:
         parser.error(str(exc))

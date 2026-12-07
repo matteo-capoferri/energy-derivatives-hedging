@@ -2,9 +2,10 @@
 
 Il progetto esegue il backtest giornaliero di un collar sul Brent. La strategia
 del report usa moment matching, smile PCHIP con code piatte e selezione delle
-opzioni liquidity-aware. Misura il delta del collar a volatilità implicita
-fissa e ribilancia entrambi i future ogni settimana e quando il delta residuo
-supera la soglia. **PCHIP Normal** è il benchmark storico.
+opzioni liquidity-aware con ingresso in cinque sedute. Misura il delta del
+collar a volatilità implicita fissa e ribilancia entrambi i future ogni settimana
+e nelle date extra individuate dalla soglia nel replay a ingresso immediato.
+**PCHIP Normal** è il benchmark storico.
 
 ## Esecuzione
 
@@ -22,7 +23,7 @@ NIG e seed NIG nelle cinque voci di `RUN_SETTINGS` in cima a `main.py`. Poi prem
 **Run Python File**. Dal terminale, `python main.py --help` mostra anche le
 opzioni per i confronti del report.
 
-Il preset iniziale è `"report"` e salva le operazioni in `output/report`.
+Il preset iniziale è `"staged-entry"` e salva le operazioni in `output/staged-entry`.
 Per il training il codice cerca
 `COJ21_COZ22_historical_series.xlsx` e `unpivoted_bid_offer_train_clean.parquet`
 nella cartella del repository o nella cartella padre. La serie SOFR di training
@@ -37,10 +38,12 @@ la stessa regola fa passare da `COZ22` a `COF23` il 31 ottobre 2022.
 
 | Confronto | Comando |
 | --- | --- |
-| Strategia finale, con soglia pari a 3 volte la media storica | `python main.py` |
+| Strategia finale con ingresso nelle opzioni in cinque sedute | `python main.py` |
+| Riferimento con ingresso immediato e soglia pari a 3 volte la media storica | `python main.py --strategy report` |
+| Variante sperimentale con ingresso in dieci sedute | `python main.py --strategy staged-entry-10` |
 | Benchmark PCHIP Normal storico, con verifica del punteggio | `python main.py --strategy benchmark --verify-benchmark` |
-| Ribilanciamento settimanale senza soglia | `python main.py --strategy weekly` |
-| Selezione Normal a parità di calendario e delta della strategia finale | `python main.py --strategy matched-normal` |
+| Ingresso in cinque sedute e future settimanali senza date extra | `python main.py --strategy staged-entry --futures-policy weekly` |
+| Selezione Normal con ingresso in cinque sedute | `python main.py --strategy staged-entry --no-liquidity-aware` |
 | Monte Carlo con il comparatore Normal | `python main.py --strategy matched-normal --pricing monte-carlo` |
 | Code cubiche con ricalibrazione dello strike | `python main.py --smile-extrapolation pchip` |
 | Code cubiche con strike piatto, valutate anche sui mark OTC piatti comuni | `python main.py --smile-extrapolation pchip --flat-strike --common-flat-marks` |
@@ -49,6 +52,11 @@ la stessa regola fa passare da `COZ22` a `COF23` il 31 ottobre 2022.
 | Convalida del moment matching a strike invariati | `python main.py --pricing-audit` |
 | Greeks del collar da NIG con fallback GBM | `python main.py --strategy nig` |
 | Dimensionamento delle opzioni per scenari | `python main.py --strategy scenario` |
+
+I test a cinque e dieci sedute diluiscono i lotti del giorno di apertura.
+Il target riflette anche le variazioni di sensibilità dal secondo giorno.
+Con il calendario settimanale con soglia, i test usano le date extra del replay
+con ingresso immediato e dimensionano i future sul delta effettivamente residuo.
 
 Monte Carlo usa 10.000 percorsi antitetici e seed 42. I parametri sono
 modificabili con `--mc-paths` e `--mc-seed`. Per la soglia si può usare
