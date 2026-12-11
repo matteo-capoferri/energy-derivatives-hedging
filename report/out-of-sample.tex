@@ -1,0 +1,61 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,amsmath,graphicx,xcolor,geometry,microtype}
+\geometry{left=22mm,right=22mm,top=16mm,bottom=16mm}
+\graphicspath{{figures/}{report/figures/}}
+\definecolor{navy}{HTML}{18334F}
+\definecolor{teal}{HTML}{167A75}
+\definecolor{muted}{HTML}{526270}
+\definecolor{panel}{HTML}{EFF6F5}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\pagestyle{empty}
+
+\begin{document}
+\begin{minipage}[c]{.72\linewidth}
+  {\small\scshape\color{teal} Computational Finance\par}
+  \vspace{1.5mm}
+  {\LARGE\bfseries\color{navy} Asian Brent Collar\par}
+  {\large\color{navy} Out-of-Sample Hedging Results\par}
+\end{minipage}\hfill
+\begin{minipage}[c]{.25\linewidth}
+  \raggedleft\includegraphics[width=\linewidth]{polimi_logo.pdf}
+\end{minipage}
+
+{\small\color{muted} Matteo Capoferri \enspace\textperiodcentered\enspace Riccardo Cataldi
+\enspace\textperiodcentered\enspace Stefano De Amici \enspace\textperiodcentered\enspace
+Andrea Rivadossi \enspace\textperiodcentered\enspace Chiara Rosati\par}
+{\color{teal}\rule{\linewidth}{.65pt}}\par
+
+We applied the submitted liquidity-aware hedge with five-session option entry over
+409 trading sessions, from 6 April 2021 to 31 October 2022. The October average uses
+the Dec22 future (COZ22) for 20 fixings and the Jan23 future (COF23) for the final fixing.
+The call strike is 78.00 USD/bbl and the zero-cost put strike is 38.42 USD/bbl by moment matching.
+
+\vspace{1mm}
+\noindent\colorbox{panel}{\parbox{\dimexpr\linewidth-2\fboxsep\relax}{\centering
+  \vspace{1.4mm}
+  {\small\bfseries\color{navy} Mean squared daily P\&L\par}
+  \vspace{1mm}
+  {\large$\displaystyle\frac{1}{409}\sum_{t=1}^{409}(\mathrm{P\&L}_t)^2
+  = \mathbf{1{,}516{,}815{,}486.37}\ \mathrm{USD}^{2}$\par}
+  \vspace{1mm}
+}}
+
+\vspace{1mm}
+\includegraphics[width=\linewidth]{oos-performance.pdf}\par
+
+{\large\bfseries\color{navy} What drove the score\par}
+The ten sessions with the largest absolute P\&L (dark bars) account for 48.3\% of the squared total.
+On 7 March 2022, the collar lost 1.50 million USD and the listed options gained
+1.41 million USD. Futures lost a further 118 thousand USD, leaving the largest
+daily loss of the test at 210 thousand USD. The first five sessions account for
+8.1\% of the squared total and 391 thousand USD
+in execution costs.
+
+The portfolio ended at $-43{,}478$ USD, including 703,460 USD in execution costs
+and interest at SOFR. Futures were closed on 31 October. A short position in 33 January
+2023 puts (strike 40 USD/bbl) remained open and was valued with Black--76 because a
+closing quote was unavailable.
+
+\end{document}
